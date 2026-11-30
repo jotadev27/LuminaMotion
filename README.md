@@ -8,7 +8,6 @@
 
 Simple, offline and easy on the battery.
 
-![Version](https://img.shields.io/badge/version-2.0-111111)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -36,19 +35,6 @@ couple of taps.
 
 It works completely offline: there is no internet permission, no account and no
 analytics. Your videos are only read on the device.
-
-## What's new in 2.0
-
-- **Much lower battery use** — the video decoder only runs while the wallpaper
-  is on screen and is released shortly after it's hidden.
-- **The wallpaper survives reboots** — it no longer disappears after turning the
-  phone off or restarting it.
-- **Poster image over the video** — the first frame stays on screen whenever
-  the video stops, so the wallpaper is never black.
-- **New design** — a calmer, neutral interface built for phones and tablets.
-- **Faster and smoother** — instant thumbnails, no flicker when opening a
-  video, and smooth navigation on low-end phones.
-- **Set as wallpaper goes straight to the system screen**, no waiting.
 
 ## Features
 
