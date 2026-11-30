@@ -34,10 +34,12 @@ object LuminaViewModelFactory {
                 savedStateHandle.get<String>(LuminaDestination.Preview.ARG_VIDEO_URI),
             ) { "PreviewViewModel requires a '${LuminaDestination.Preview.ARG_VIDEO_URI}' argument" }
             val title = savedStateHandle.get<String>(LuminaDestination.Preview.ARG_TITLE).orEmpty()
+            val id = savedStateHandle.get<Long>(LuminaDestination.Preview.ARG_ID) ?: 0L
             PreviewViewModel(
                 videoUri = videoUri,
+                videoId = id,
                 videoTitle = title,
-                setWallpaperSelection = container.setWallpaperSelection,
+                applyWallpaper = container.applyWallpaper,
             )
         }
     }

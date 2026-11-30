@@ -1,5 +1,8 @@
 package com.jotadev27.luminamotion.core.ui
 
+import android.view.TextureView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -7,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -14,59 +18,59 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 
 /**
- * Plays [videoUrl] full-bleed using ExoPlayer.
+ * Plays [videoUri] looped with ExoPlayer on a plain [TextureView].
  *
- * Playback flags are driven reactively from UI state:
- *  - [playWhenReady] play/pause
- *  - [muted] audio
- *  - [scaleToFit] true = show the whole frame (letterbox), false = fill & crop.
+ * Deliberately not `PlayerView`: that inflates a full controller layout we never
+ * show and renders through a SurfaceView, which punches a hole in the window
+ * and flashes black while it's created. A TextureView composes like any other
+ * view, so the caller can keep the thumbnail on top until [onFirstFrame].
  *
- * The player is built/released in step with the screen lifecycle: when the screen
- * leaves the foreground (e.g. the system "set live wallpaper" preview opens on
- * top) the player is released so its video decoder is freed. Holding the decoder
- * there would collide with the wallpaper service's own decoder — a common cause
- * of force-closes on return — and keep draining battery/CPU in the background.
+ * The player is released on STOP and rebuilt on START, so its decoder never
+ * competes with the wallpaper service's and nothing runs in the background.
  */
 @OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayer(
-    videoUrl: String,
+    videoUri: String,
     playWhenReady: Boolean,
     muted: Boolean,
     scaleToFit: Boolean,
+    onFirstFrame: () -> Unit,
+    onError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnFirstFrame by rememberUpdatedState(onFirstFrame)
+    val currentOnError by rememberUpdatedState(onError)
 
-    // Created eagerly for the first appearance, then released on STOP and rebuilt
-    // on START by the observer below.
-    var player by remember {
-        mutableStateOf<ExoPlayer?>(
-            ExoPlayer.Builder(context).build().apply {
-                repeatMode = Player.REPEAT_MODE_ONE
-            },
+    fun build(): ExoPlayer = ExoPlayer.Builder(context)
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_000, 8_000, 250, 1_000)
+                .build(),
         )
-    }
+        .build()
+        .apply { repeatMode = Player.REPEAT_MODE_ONE }
+
+    var player by remember { mutableStateOf<ExoPlayer?>(build()) }
+    var aspect by remember { mutableStateOf(0f) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> {
-                    if (player == null) {
-                        player = ExoPlayer.Builder(context).build().apply {
-                            repeatMode = Player.REPEAT_MODE_ONE
-                        }
-                    }
-                }
+                Lifecycle.Event.ON_START -> if (player == null) player = build()
                 Lifecycle.Event.ON_STOP -> {
                     player?.release()
                     player = null
@@ -82,38 +86,68 @@ fun VideoPlayer(
         }
     }
 
-    val currentPlayer = player
+    val current = player
 
-    LaunchedEffect(currentPlayer, videoUrl) {
-        currentPlayer?.apply {
-            setMediaItem(MediaItem.fromUri(videoUrl))
+    DisposableEffect(current) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() = currentOnFirstFrame()
+            override fun onPlayerError(error: PlaybackException) = currentOnError()
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                }
+            }
+        }
+        current?.addListener(listener)
+        onDispose { current?.removeListener(listener) }
+    }
+
+    LaunchedEffect(current, videoUri) {
+        current?.apply {
+            setMediaItem(MediaItem.fromUri(videoUri))
             prepare()
         }
     }
-    LaunchedEffect(currentPlayer, playWhenReady) {
-        currentPlayer?.playWhenReady = playWhenReady
+    LaunchedEffect(current, playWhenReady) {
+        current?.playWhenReady = playWhenReady
     }
-    LaunchedEffect(currentPlayer, muted) {
-        currentPlayer?.volume = if (muted) 0f else 1f
-    }
-
-    val resizeMode = if (scaleToFit) {
-        AspectRatioFrameLayout.RESIZE_MODE_FIT
-    } else {
-        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    LaunchedEffect(current, muted) {
+        current?.apply {
+            volume = if (muted) 0f else 1f
+            // Muted → don't even decode the audio track.
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, muted)
+                .build()
+        }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            PlayerView(ctx).apply {
-                useController = false
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            AspectRatioFrameLayout(ctx).apply {
+                addView(
+                    TextureView(ctx),
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
             }
         },
-        update = { view ->
-            view.player = currentPlayer
-            view.resizeMode = resizeMode
+        update = { frame ->
+            val texture = frame.getChildAt(0) as TextureView
+            if (frame.tag !== current) {
+                (frame.tag as? ExoPlayer)?.clearVideoTextureView(texture)
+                current?.setVideoTextureView(texture)
+                frame.tag = current
+            }
+            frame.resizeMode = if (scaleToFit) {
+                AspectRatioFrameLayout.RESIZE_MODE_FIT
+            } else {
+                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            }
+            if (aspect > 0f) frame.setAspectRatio(aspect)
         },
+        onRelease = { frame -> frame.tag = null },
     )
 }
