@@ -4,7 +4,7 @@ import android.net.Uri
 
 /**
  * Route definitions for the nav graph. The preview receives the chosen video's
- * content URI (and title) as encoded query arguments.
+ * content URI, MediaStore id (for its thumbnail) and title as query arguments.
  */
 sealed interface LuminaDestination {
     val route: String
@@ -19,10 +19,12 @@ sealed interface LuminaDestination {
 
     data object Preview : LuminaDestination {
         const val ARG_VIDEO_URI = "videoUri"
+        const val ARG_ID = "id"
         const val ARG_TITLE = "title"
-        override val route = "preview?$ARG_VIDEO_URI={$ARG_VIDEO_URI}&$ARG_TITLE={$ARG_TITLE}"
+        override val route =
+            "preview?$ARG_VIDEO_URI={$ARG_VIDEO_URI}&$ARG_ID={$ARG_ID}&$ARG_TITLE={$ARG_TITLE}"
 
-        fun createRoute(videoUri: String, title: String): String =
-            "preview?$ARG_VIDEO_URI=${Uri.encode(videoUri)}&$ARG_TITLE=${Uri.encode(title)}"
+        fun createRoute(videoUri: String, id: Long, title: String): String =
+            "preview?$ARG_VIDEO_URI=${Uri.encode(videoUri)}&$ARG_ID=$id&$ARG_TITLE=${Uri.encode(title)}"
     }
 }

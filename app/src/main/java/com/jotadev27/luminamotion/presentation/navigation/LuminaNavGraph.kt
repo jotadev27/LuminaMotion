@@ -1,7 +1,11 @@
 package com.jotadev27.luminamotion.presentation.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -12,9 +16,14 @@ import com.jotadev27.luminamotion.presentation.home.HomeRoute
 import com.jotadev27.luminamotion.presentation.preview.WallpaperPreviewRoute
 import com.jotadev27.luminamotion.presentation.splash.SplashRoute
 
+
 /**
- * Single source of truth for navigation. Home raises "video chosen" with the
- * content URI; the graph forwards it to the preview.
+ * Single source of truth for navigation.
+ *
+ * Screens switch instantly (no animation) and system Back supports the
+ * predictive gesture. Clicks are ignored
+ * while a transition is running so a double tap can't open two previews or pop
+ * Home and leave a blank screen.
  */
 @Composable
 fun LuminaNavGraph(
@@ -25,6 +34,13 @@ fun LuminaNavGraph(
         navController = navController,
         startDestination = LuminaDestination.Splash.route,
         modifier = modifier,
+        // Instant screen switches. A cross-fade draws both screens at once for
+        // every frame of the animation, which is what dropped frames on low-end
+        // phones and dipped through black when opening a video.
+        enterTransition = { EnterTransition.None },
+        exitTransition = { ExitTransition.None },
+        popEnterTransition = { EnterTransition.None },
+        popExitTransition = { ExitTransition.None },
     ) {
         composable(LuminaDestination.Splash.route) {
             SplashRoute(
@@ -37,12 +53,14 @@ fun LuminaNavGraph(
             )
         }
 
-        composable(LuminaDestination.Home.route) {
+        composable(LuminaDestination.Home.route) { entry ->
             HomeRoute(
                 onVideoClick = { video ->
-                    navController.navigate(
-                        LuminaDestination.Preview.createRoute(video.uri, video.title),
-                    )
+                    if (entry.isResumed()) {
+                        navController.navigate(
+                            LuminaDestination.Preview.createRoute(video.uri, video.id, video.title),
+                        ) { launchSingleTop = true }
+                    }
                 },
             )
         }
@@ -50,16 +68,23 @@ fun LuminaNavGraph(
         composable(
             route = LuminaDestination.Preview.route,
             arguments = listOf(
-                navArgument(LuminaDestination.Preview.ARG_VIDEO_URI) {
-                    type = NavType.StringType
+                navArgument(LuminaDestination.Preview.ARG_VIDEO_URI) { type = NavType.StringType },
+                navArgument(LuminaDestination.Preview.ARG_ID) {
+                    type = NavType.LongType
+                    defaultValue = 0L
                 },
                 navArgument(LuminaDestination.Preview.ARG_TITLE) {
                     type = NavType.StringType
                     defaultValue = ""
                 },
             ),
-        ) {
-            WallpaperPreviewRoute(onBack = { navController.popBackStack() })
+        ) { entry ->
+            WallpaperPreviewRoute(
+                onBack = { if (entry.isResumed()) navController.popBackStack() },
+            )
         }
     }
 }
+
+private fun NavBackStackEntry.isResumed() =
+    lifecycle.currentState == Lifecycle.State.RESUMED
