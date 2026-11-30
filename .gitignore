@@ -41,19 +41,36 @@ mapping.txt
 # --- Kotlin ---
 .kotlin/
 
-# --- Claude / AI tools ---
+# --- AI assistants / local agent config ---
 .claude/
 CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.mcp.json
 .cursor/
+.cursorrules
+.windsurf/
 .aider*
+.copilot/
 
 # --- Operating system ---
 .DS_Store
 Thumbs.db
 desktop.ini
 
+# --- Screen recordings / local media used for testing ---
+*.mp4
+!docs/**/*.mp4
+
 # --- Logs and temporary files ---
 *.log
 *.tmp
 *.bak
 hs_err_pid*
+
+# --- macOS metadata written on non-APFS (exFAT/FAT) disks ---
+._*
+.Spotlight-V100/
+.Trashes/
+.fseventsd/
