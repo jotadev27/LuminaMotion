@@ -2,6 +2,7 @@ package com.jotadev27.luminamotion
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,7 +18,11 @@ class MainActivity : ComponentActivity() {
         // shows a black/blank screen while it loads. Must run before super().
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The UI is always dark, so always use light system-bar icons.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         setContent {
             LuminaMotionTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {

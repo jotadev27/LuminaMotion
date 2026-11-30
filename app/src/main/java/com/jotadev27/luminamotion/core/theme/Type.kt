@@ -13,93 +13,67 @@ import androidx.compose.ui.unit.sp
 import com.jotadev27.luminamotion.R
 
 /**
- * Lumina type scale, backed by the real brand fonts bundled in `res/font/`
- * (variable TTFs from Google Fonts, OFL):
- *  - Sora           → headlines / display
- *  - Inter          → body
- *  - JetBrains Mono → small labels (badges, durations)
- *
- * Each weight is pinned through the `wght` variation axis so the variable fonts
- * render the exact weight regardless of system synthesis.
+ * A single family (Inter, variable TTF in `res/font/`) with a short scale.
+ * Weight is pinned through the `wght` axis so it renders exactly.
  */
-private fun soraFont(weight: FontWeight) =
-    Font(R.font.sora, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
-
-private fun interFont(weight: FontWeight) =
+private fun inter(weight: FontWeight) =
     Font(R.font.inter, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
 
-private fun jetBrainsMonoFont(weight: FontWeight) =
-    Font(R.font.jetbrains_mono, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
-
-val Sora = FontFamily(
-    soraFont(FontWeight.SemiBold),
-    soraFont(FontWeight.Bold),
-)
 val Inter = FontFamily(
-    interFont(FontWeight.Normal),
-    interFont(FontWeight.Medium),
-)
-val JetBrainsMono = FontFamily(
-    jetBrainsMonoFont(FontWeight.Medium),
+    inter(FontWeight.Normal),
+    inter(FontWeight.Medium),
+    inter(FontWeight.SemiBold),
 )
 
 val LuminaTypography = Typography(
-    // display-lg — 40/48, -0.02em, 700
-    displayLarge = TextStyle(
-        fontFamily = Sora,
-        fontWeight = FontWeight.Bold,
-        fontSize = 40.sp,
-        lineHeight = 48.sp,
+    // Screen titles
+    headlineMedium = TextStyle(
+        fontFamily = Inter,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
         letterSpacing = (-0.02).em,
     ),
-    // headline-lg — 32/40, 600
-    headlineLarge = TextStyle(
-        fontFamily = Sora,
+    // Section / sheet titles
+    titleMedium = TextStyle(
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 32.sp,
-        lineHeight = 40.sp,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
+        letterSpacing = (-0.01).em,
     ),
-    // headline-lg-mobile — 24/32, 600
-    headlineMedium = TextStyle(
-        fontFamily = Sora,
+    // Buttons
+    labelLarge = TextStyle(
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
     ),
-    // headline-md — 20/28, 600  (section titles, primary button label)
-    headlineSmall = TextStyle(
-        fontFamily = Sora,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 28.sp,
-    ),
-    // body-lg — 16/24, 400
     bodyLarge = TextStyle(
         fontFamily = Inter,
         fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
+        fontSize = 15.sp,
+        lineHeight = 21.sp,
     ),
-    // body-md — 14/20, 400
     bodyMedium = TextStyle(
         fontFamily = Inter,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
     ),
-    // body-md / medium — category chips
-    titleSmall = TextStyle(
+    // Small labels: durations, counters (tabular figures so they don't jiggle)
+    labelMedium = TextStyle(
         fontFamily = Inter,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    // label-sm — 12/16, 0.05em, 500  (Live / quality badges, durations)
-    labelSmall = TextStyle(
-        fontFamily = JetBrainsMono,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.05.em,
+        fontFeatureSettings = "tnum",
+    ),
+    labelSmall = TextStyle(
+        fontFamily = Inter,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontFeatureSettings = "tnum",
     ),
 )
