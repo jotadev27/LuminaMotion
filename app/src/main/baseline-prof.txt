@@ -1,0 +1,6 @@
+# Ahead-of-time compile all of the app's own code at install time (release
+# builds; installed by androidx.profileinstaller). Compose, Media3 and Coil ship
+# their own profiles. This removes JIT warm-up jank on first use, which is most
+# noticeable on low-end phones.
+HSPLcom/jotadev27/luminamotion/**->**(**)**
+Lcom/jotadev27/luminamotion/**;
