@@ -9,4 +9,7 @@ import com.jotadev27.luminamotion.domain.model.DeviceVideo
 interface VideoRepository {
     /** Videos on the device, newest first. Requires media-read permission. */
     suspend fun getDeviceVideos(): List<DeviceVideo>
+
+    /** Last loaded list (e.g. prefetched during the splash), or null. */
+    fun cachedVideos(): List<DeviceVideo>?
 }

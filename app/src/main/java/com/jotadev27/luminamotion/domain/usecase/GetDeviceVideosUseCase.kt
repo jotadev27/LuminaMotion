@@ -8,4 +8,6 @@ class GetDeviceVideosUseCase(
     private val repository: VideoRepository,
 ) {
     suspend operator fun invoke(): List<DeviceVideo> = repository.getDeviceVideos()
+
+    fun cached(): List<DeviceVideo>? = repository.cachedVideos()
 }
