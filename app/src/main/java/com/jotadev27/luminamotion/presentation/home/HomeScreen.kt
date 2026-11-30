@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jotadev27.luminamotion.core.theme.Dimens
 import com.jotadev27.luminamotion.core.theme.PaperFaint
+import com.jotadev27.luminamotion.core.ui.rememberAppVersion
 import com.jotadev27.luminamotion.domain.model.DeviceVideo
 import com.jotadev27.luminamotion.presentation.LuminaViewModelFactory
 import com.jotadev27.luminamotion.presentation.home.components.VideoGridItem
@@ -122,6 +123,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val bars = WindowInsets.systemBars.asPaddingValues()
+    val version = rememberAppVersion()
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -214,7 +216,7 @@ fun HomeScreen(
 
             fullWidth("footer") {
                 Text(
-                    text = "Lumina Motion · jotadev27",
+                    text = "Lumina Motion v$version · jotadev27",
                     style = MaterialTheme.typography.labelSmall,
                     color = PaperFaint,
                     textAlign = TextAlign.Center,

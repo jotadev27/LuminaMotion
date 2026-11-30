@@ -36,6 +36,7 @@ import com.jotadev27.luminamotion.R
 import com.jotadev27.luminamotion.core.media.VideoThumbnail
 import com.jotadev27.luminamotion.core.theme.Dimens
 import com.jotadev27.luminamotion.core.theme.PaperFaint
+import com.jotadev27.luminamotion.core.ui.rememberAppVersion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -117,7 +118,7 @@ fun SplashScreen(modifier: Modifier = Modifier) {
         }
 
         Text(
-            text = "DESIGN BY jotadev27",
+            text = "DESIGN BY jotadev27  ·  v${rememberAppVersion()}",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.12.em,
