@@ -7,13 +7,15 @@ dependencies that always point inward (UI → domain ← data).
 
 ## App flow
 
-1. **On launch** the app requests video access permission (`READ_MEDIA_VIDEO` on
+1. **Splash** shows the branded presentation while the video list and the first
+   thumbnails load in the background.
+2. **On first launch** the app requests video access (`READ_MEDIA_VIDEO` on
    Android 13+, `READ_EXTERNAL_STORAGE` on earlier versions).
-2. **Home** shows a grid of the device's videos (each thumbnail is a frame
-   decoded from the video itself).
-3. Tapping one opens **Preview** full-screen (plays the video, audio toggle) →
-   **SET AS WALLPAPER** opens the system picker and applies it as a live
-   wallpaper.
+3. **Home** shows a grid of the device's videos (thumbnails from the system's
+   MediaStore cache).
+4. Tapping one opens **Preview** full-screen (play/pause, audio, scale to fit,
+   double-tap option) → **Set as wallpaper** saves a private copy plus a
+   first-frame poster and opens the system picker.
 
 ## Layers
 
@@ -23,13 +25,14 @@ com.jotadev27.luminamotion
 ├── MainActivity.kt         Hosts the NavGraph inside the theme
 ├── di/                     AppContainer (manual DI, ready to migrate to Hilt)
 ├── core/
-│   ├── theme/              Design system: Color, Type (Sora/Inter/Mono), Dimens, Theme
-│   ├── ui/                 Reusables: GlassIconButton, VideoPlayer (ExoPlayer)
+│   ├── theme/              Design system: Color, Type (Inter), Dimens, Theme
+│   ├── ui/                 VideoPlayer (ExoPlayer)
+│   ├── media/              VideoThumbnail (Coil fetcher over MediaStore thumbnails)
 │   └── wallpaper/          VideoWallpaperService (ExoPlayer) + LiveWallpaperLauncher
 ├── domain/                 Pure Kotlin, NO Android dependencies
 │   ├── model/              DeviceVideo
 │   ├── repository/         VideoRepository, SelectedWallpaperRepository (the "seam")
-│   └── usecase/            GetDeviceVideosUseCase, SetWallpaperSelectionUseCase
+│   └── usecase/            GetDeviceVideosUseCase, ApplyWallpaperUseCase
 ├── data/
 │   ├── local/              DeviceVideoDataSource (MediaStore)
 │   └── repository/         VideoRepositoryImpl + SelectedWallpaperRepositoryImpl
@@ -47,32 +50,46 @@ com.jotadev27.luminamotion
   a pure `*Screen` that only receives `UiState` + lambdas.
 - **The domain knows nothing about Android.** Replacing MediaStore with another
   source only affects `data/` (the `VideoRepository` interface does not change).
-- **Responsive:** the grid uses `GridCells.Adaptive(160.dp)` (phone → 2 columns,
+- **Responsive:** phones use a 3-column grid, wide screens `GridCells.Adaptive(150.dp)`; the preview
+  moves its settings into a side panel on tablets/landscape (
   tablet/landscape → more).
 
 ## Videos and live wallpaper
 
-- **Thumbnails:** `LuminaApp` registers a Coil `ImageLoader` with
-  `VideoFrameDecoder`, so each tile paints a frame of the video from its
-  `content://` URI.
-- **Preview:** `VideoPlayer` mounts ExoPlayer/Media3 inside an `AndroidView`,
-  center-cropped and looping; the audio toggle controls muting.
-- **Set as wallpaper:** `PreviewViewModel` persists the chosen URI
-  (`SelectedWallpaperRepository` backed by `SharedPreferences`) and emits a
-  **one-shot event**; the screen opens the OS picker via `LiveWallpaperLauncher`
-  (`ACTION_CHANGE_LIVE_WALLPAPER`).
-- **VideoWallpaperService:** a `WallpaperService` whose `Engine` mounts ExoPlayer
-  on the wallpaper surface, reads the selected URI from the repository, plays it
-  looped and muted, and pauses when not visible (battery). Declared in the
-  manifest with `BIND_WALLPAPER`.
+- **Thumbnails:** a Coil fetcher asks MediaStore for the system's cached
+  thumbnail (`loadThumbnail`), memory-cached by URI — no frame decoding while
+  scrolling.
+- **Preview:** `VideoPlayer` renders ExoPlayer on a plain `TextureView` (no
+  `PlayerView`/SurfaceView: no hidden controller inflation, no black hole while
+  the surface is created). The thumbnail is read from Coil's memory cache on the
+  first frame and stays on top until the first video frame. The player is only
+  created once the screen is RESUMED; screens switch without animation.
+- **Splash:** shows the branded presentation ("DESIGN BY jotadev27") and, during
+  it, prefetches the video list and the first thumbnails so Home opens filled.
+- **Apply:** `ApplyWallpaperUseCase` → `WallpaperAssetRepositoryImpl` copies the
+  video into **device-protected private storage**, saves a **poster JPEG of the
+  first frame**, stores the selection, deletes old files and opens the system
+  "Set wallpaper" screen. The wallpaper survives reboots and the original being
+  deleted; only uninstalling or "Clear storage" removes it.
+- **VideoWallpaperService** (`directBootAware`): draws the poster with a one-shot
+  EGL context (`PosterRenderer`; EGL disconnects from the surface so the decoder
+  can attach afterwards). The ExoPlayer exists only while visible: hidden →
+  pause, then release after 2.5 s and draw the poster; visible → restart from the
+  poster frame. Audio track disabled when muted, small buffers, optional poster-only
+  in battery saver, touch events only when double-tap is enabled.
 
 ## Design tokens — `core/theme/`
 
-- Background `#131315`, cyan accent `#00f0ff`, fixed cyan `#7df4ff`, magenta
-  `#ff2fd6`.
-- Real fonts in `res/font/` (variable TTFs, OFL): **Sora**, **Inter**,
-  **JetBrains Mono**, with weight pinned through the `wght` axis
-  (`FontVariation`).
+- Neutral warm near-black surfaces (`#0E0E0F` → `#38383C`), off-white text and
+  primary buttons (`#EDEBE7`), one semantic status color. No neon/gradients.
+- One font: **Inter** (variable TTF, OFL), weight pinned via the `wght` axis.
+
+## Building from an exFAT/external disk on macOS
+
+macOS writes `._*` AppleDouble files there, which break the resource merger
+("`._drawable` is not a directory") and git. The root `build.gradle.kts` therefore
+puts build outputs in `~/.gradle-builds/LuminaMotion/` when the project lives
+under `/Volumes/`. `._*` is git-ignored; `dot_clean -m .` removes stray ones.
 
 ## How to grow it
 
