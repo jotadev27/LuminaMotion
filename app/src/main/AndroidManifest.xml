@@ -9,6 +9,14 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- Lumina is fully offline (no INTERNET permission). Media3 adds this one
+         only to estimate bandwidth for streaming; without it, it just reports
+         the network type as unknown. Removed so the app declares nothing
+         network-related. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+
     <application
         android:name=".LuminaApp"
         android:allowBackup="true"
