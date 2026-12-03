@@ -6,7 +6,11 @@ import com.jotadev27.luminamotion.domain.repository.VideoRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** [VideoRepository] backed by MediaStore, keeping the last result in memory. */
+/**
+ * [VideoRepository] backed by MediaStore. The list is kept in memory and only
+ * queried again when the system reports that the device's videos changed, so
+ * going back to Home costs nothing.
+ */
 class VideoRepositoryImpl(
     private val dataSource: DeviceVideoDataSource,
 ) : VideoRepository {
@@ -14,8 +18,21 @@ class VideoRepositoryImpl(
     @Volatile
     private var cache: List<DeviceVideo>? = null
 
-    override suspend fun getDeviceVideos(): List<DeviceVideo> =
-        withContext(Dispatchers.IO) { dataSource.queryVideos() }.also { cache = it }
+    @Volatile
+    private var stale = true
+    private var watching = false
+
+    override suspend fun getDeviceVideos(): List<DeviceVideo> {
+        cache?.takeIf { !stale }?.let { return it }
+        return withContext(Dispatchers.IO) {
+            if (!watching) {
+                watching = true
+                dataSource.watchChanges { stale = true }
+            }
+            stale = false
+            dataSource.queryVideos().also { cache = it }
+        }
+    }
 
     override fun cachedVideos(): List<DeviceVideo>? = cache
 }

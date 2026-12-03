@@ -2,6 +2,7 @@ package com.jotadev27.luminamotion.data.local
 
 import android.content.ContentUris
 import android.content.Context
+import android.database.ContentObserver
 import android.provider.MediaStore
 import com.jotadev27.luminamotion.domain.model.DeviceVideo
 
@@ -12,6 +13,17 @@ import com.jotadev27.luminamotion.domain.model.DeviceVideo
 class DeviceVideoDataSource(
     private val context: Context,
 ) {
+    /** Calls [onChange] (on a background thread) whenever the device's videos change. */
+    fun watchChanges(onChange: () -> Unit) {
+        context.contentResolver.registerContentObserver(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            true,
+            object : ContentObserver(null) {
+                override fun onChange(selfChange: Boolean) = onChange()
+            },
+        )
+    }
+
     fun queryVideos(): List<DeviceVideo> {
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
