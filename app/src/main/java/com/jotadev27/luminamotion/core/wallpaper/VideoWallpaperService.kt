@@ -1,28 +1,14 @@
 package com.jotadev27.luminamotion.core.wallpaper
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
-import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.Presentation
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.ExoPlayer
 import com.jotadev27.luminamotion.LuminaApp
+import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 import com.jotadev27.luminamotion.domain.model.WallpaperSelection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,20 +24,29 @@ import kotlinx.coroutines.withContext
 
 /**
  * Renders the user's chosen video as a live wallpaper, Wallpaper-Engine style:
- * a **poster image** (a frame of the same video) sits under the video and is
- * what's on screen whenever the video isn't running.
+ * a **poster image** (the video's first frame) is on screen whenever the video
+ * isn't running.
+ *
+ * Drawing is done by a single [WallpaperRenderer] that owns the surface; the
+ * decoder only ever renders into the renderer's texture. See that class for
+ * why (no flashes, consistent crop/fit on every device).
+ *
+ * Playback only pauses when the user double-taps (if that option is on).
+ * Hiding the wallpaper — opening an app, pressing the power button — doesn't
+ * count as a pause: the video simply continues from the same spot when it's
+ * visible again.
  *
  * Battery strategy:
- * - The video decoder only exists while the wallpaper is visible. When it's
- *   hidden (screen off, an app in front) playback pauses at once and, after a
- *   short grace period, the player is **released** and the poster is drawn.
- *   No decoder, no buffers, no CPU wakeups while you're not looking at it.
- * - When it becomes visible again the poster is already there and the video
- *   restarts from the poster's frame, so the hand-off is seamless.
+ * - While hidden nothing is decoded: playback pauses at once and, after a
+ *   grace period, the decoder is **released**. The last frame stays on screen
+ *   and the position is remembered, so it continues seamlessly.
  * - The audio track is disabled entirely (not just muted) when sound is off.
  * - Tiny playback buffers: the file is local, there's nothing to prefetch.
- * - Optional: battery saver shows only the poster.
  * - Touch events are only requested from the launcher when double-tap is on.
+ *
+ * The decoder runs on its own thread ([BackgroundVideoPlayer]): the wallpaper
+ * shares its process with the app, so nothing it does may block the main
+ * thread the app's UI runs on.
  *
  * The service is `directBootAware` and reads everything from device-protected
  * storage, so it draws correctly right after a reboot, even before unlock.
@@ -60,27 +55,33 @@ class VideoWallpaperService : WallpaperService() {
 
     override fun onCreateEngine(): Engine = VideoEngine()
 
-    @OptIn(UnstableApi::class)
     private inner class VideoEngine : Engine() {
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        private val powerManager = getSystemService(PowerManager::class.java)
 
-        private var holder: SurfaceHolder? = null
+        /** Decodes on its own thread: nothing here ever blocks the app's UI. */
+        private val player = BackgroundVideoPlayer(
+            applicationContext,
+            threadName = "LuminaWallpaperPlayer",
+            skipAudioWhenMuted = true,
+        )
+        /** Whether [player] currently holds a decoder (main-thread view). */
+        private var loaded = false
+
+        private var renderer: WallpaperRenderer? = null
         private var surfaceWidth = 0
         private var surfaceHeight = 0
+        private var videoWidth = 0
+        private var videoHeight = 0
 
         private var selection: WallpaperSelection? = null
         private var poster: Bitmap? = null
         private var posterJob: Job? = null
-
-        private var player: ExoPlayer? = null
         private var releaseJob: Job? = null
 
         private var visibleNow = false
-        /** User paused via double tap; kept separate from visibility pausing. */
+        /** User paused via double tap — the only real "pause". */
         private var userPaused = false
-        private var powerSave = false
         /** The video that failed to play; we stop retrying it until it changes. */
         private var failedUri: String? = null
         private var failedWhileLocked = false
@@ -99,22 +100,22 @@ class VideoWallpaperService : WallpaperService() {
             },
         )
 
-        private val powerReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                powerSave = powerManager.isPowerSaveMode
-                update()
-            }
-        }
-
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
-            powerSave = powerManager.isPowerSaveMode
-            ContextCompat.registerReceiver(
-                this@VideoWallpaperService,
-                powerReceiver,
-                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
+            player.callback = object : BackgroundVideoPlayer.Callback {
+                override fun onVideoSize(width: Int, height: Int) {
+                    videoWidth = width
+                    videoHeight = height
+                    renderer?.setVideoSize(width, height)
+                }
+
+                override fun onError() {
+                    failedUri = selection?.videoUri
+                    failedWhileLocked = !UserManagerCompat.isUserUnlocked(applicationContext)
+                    releasePlayer(keepPosition = false)
+                    renderer?.showPoster()
+                }
+            }
             (application as LuminaApp).container.selectedWallpaperRepository
                 .observeSelection()
                 .distinctUntilChanged()
@@ -126,26 +127,35 @@ class VideoWallpaperService : WallpaperService() {
             val previous = selection
             selection = newSelection
             setTouchEventsEnabled(newSelection?.doubleTapToToggle == true)
-            if (newSelection?.videoUri != previous?.videoUri) {
+            renderer?.setFit(newSelection?.scaleToFit == true)
+
+            // The private copy replacing the gallery URI is the same video:
+            // keep playing (the next decoder simply reads the copy).
+            val sameVideo = previous != null && newSelection != null &&
+                previous.contentKey == newSelection.contentKey
+            if (!sameVideo) {
                 userPaused = false
                 failedUri = null
+                // Start the new video from its first frame.
+                releasePlayer(keepPosition = false)
+                renderer?.showPoster()
             }
-            // Any change (video, framing, audio…) rebuilds the player.
-            releasePlayer()
-            loadPoster(newSelection?.posterPath)
+            player.setMuted(newSelection?.audioEnabled != true)
+            if (newSelection?.posterPath != previous?.posterPath) loadPoster(newSelection?.posterPath)
             update()
         }
 
         private fun loadPoster(path: String?) {
             posterJob?.cancel()
             poster = null
+            renderer?.setPoster(null)
             if (path == null) return
             posterJob = scope.launch {
                 val bitmap = withContext(Dispatchers.IO) {
                     runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
                 }
                 poster = bitmap
-                if (player == null) drawPoster()
+                renderer?.setPoster(bitmap)
             }
         }
 
@@ -153,24 +163,26 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
-            this.holder = holder
+            renderer?.release()
+            renderer = WallpaperRenderer(holder.surface).also {
+                it.setFit(selection?.scaleToFit == true)
+                it.setPoster(poster)
+                if (videoWidth > 0) it.setVideoSize(videoWidth, videoHeight)
+                player.setSurface(it.videoSurface)
+            }
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
-            val sizeChanged = width != surfaceWidth || height != surfaceHeight
-            this.holder = holder
             surfaceWidth = width
             surfaceHeight = height
-            // The letterbox effect is sized to the surface (e.g. tablet rotation).
-            if (sizeChanged && selection?.scaleToFit == true) releasePlayer()
-            if (player == null) drawPoster()
+            renderer?.setSize(width, height)
             update()
         }
 
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
             super.onSurfaceRedrawNeeded(holder)
-            if (player == null) drawPoster()
+            renderer?.redraw()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -185,8 +197,14 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
-            releasePlayer()
-            this.holder = null
+            // The decoder must stop writing into the renderer's texture before
+            // it goes away. Rare (wallpaper change, rotation), so waiting is fine.
+            releaseJob?.cancel()
+            player.setSurface(null)
+            player.unloadAndWait(remember = true)
+            loaded = false
+            renderer?.release()
+            renderer = null
             super.onSurfaceDestroyed(holder)
         }
 
@@ -196,9 +214,11 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         override fun onDestroy() {
-            releasePlayer()
+            releaseJob?.cancel()
+            player.release()
+            renderer?.release()
+            renderer = null
             scope.cancel()
-            runCatching { unregisterReceiver(powerReceiver) }
             poster = null
             super.onDestroy()
         }
@@ -207,25 +227,24 @@ class VideoWallpaperService : WallpaperService() {
 
         private fun update() {
             val current = selection
-            val canPlay = holder != null && surfaceWidth > 0 && current != null &&
-                current.videoUri != failedUri &&
-                !(powerSave && current.pauseOnPowerSave)
+            val canPlay = renderer?.videoSurface != null && surfaceWidth > 0 && current != null &&
+                current.videoUri != failedUri
 
             when {
                 canPlay && visibleNow && !userPaused -> {
                     releaseJob?.cancel()
                     releaseJob = null
-                    val p = player ?: startPlayer(current!!)
-                    p?.play()
+                    if (!loaded) startPlayer(current!!)
+                    player.setPlaying(true)
                 }
                 canPlay && visibleNow -> {
                     // Paused by the user while on screen: keep the frame they
                     // paused on; an idle decoder costs almost nothing.
-                    player?.pause()
+                    player.setPlaying(false)
                 }
                 else -> {
-                    player?.pause()
-                    if (player != null) scheduleRelease() else drawPoster()
+                    player.setPlaying(false)
+                    if (loaded) scheduleRelease()
                 }
             }
         }
@@ -234,86 +253,38 @@ class VideoWallpaperService : WallpaperService() {
             if (releaseJob?.isActive == true) return
             releaseJob = scope.launch {
                 delay(RELEASE_DELAY_MS)
-                releasePlayer()
-                drawPoster()
+                releasePlayer(keepPosition = true)
             }
         }
 
-        private fun startPlayer(current: WallpaperSelection): ExoPlayer? {
-            val surface = holder?.surface?.takeIf { it.isValid } ?: return null
-            return runCatching {
-                ExoPlayer.Builder(applicationContext)
-                    .setLoadControl(
-                        DefaultLoadControl.Builder()
-                            .setBufferDurationsMs(2_000, 5_000, 500, 1_000)
-                            .build(),
-                    )
-                    .build()
-                    .apply {
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        if (!current.audioEnabled) {
-                            trackSelectionParameters = trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                                .build()
-                            volume = 0f
-                        }
-                        if (current.scaleToFit) {
-                            setVideoEffects(
-                                listOf(
-                                    Presentation.createForWidthAndHeight(
-                                        surfaceWidth,
-                                        surfaceHeight,
-                                        Presentation.LAYOUT_SCALE_TO_FIT,
-                                    ),
-                                ),
-                            )
-                        } else {
-                            videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-                        }
-                        addListener(object : Player.Listener {
-                            override fun onPlayerError(error: PlaybackException) {
-                                failedUri = current.videoUri
-                                failedWhileLocked =
-                                    !UserManagerCompat.isUserUnlocked(applicationContext)
-                                releasePlayer()
-                                drawPoster()
-                            }
-                        })
-                        setVideoSurface(surface)
-                        // Start on the poster's frame so the hand-off is seamless.
-                        setMediaItem(MediaItem.fromUri(current.videoUri), current.posterPositionMs)
-                        prepare()
-                    }
-            }.onSuccess { player = it }.getOrNull()
+        private fun startPlayer(current: WallpaperSelection) {
+            val target = renderer ?: return
+            target.showVideo()
+            player.setMuted(!current.audioEnabled)
+            // Continues from where it was hidden, or starts on the poster frame.
+            player.load(current.videoUri, startMs = null)
+            loaded = true
         }
 
-        private fun releasePlayer() {
+        /**
+         * Frees the decoder (on the player's thread). With [keepPosition] the
+         * next start continues from the same spot, and the last frame stays on
+         * screen meanwhile.
+         */
+        private fun releasePlayer(keepPosition: Boolean) {
             releaseJob?.cancel()
             releaseJob = null
-            val p = player ?: return
-            player = null
-            runCatching {
-                // Detach first so the surface is free for the poster renderer.
-                p.clearVideoSurface()
-                p.release()
-            }
-        }
-
-        private fun drawPoster() {
-            if (player != null) return
-            val surface = holder?.surface ?: return
-            PosterRenderer.draw(
-                surface = surface,
-                bitmap = poster,
-                width = surfaceWidth,
-                height = surfaceHeight,
-                fit = selection?.scaleToFit == true,
-            )
+            player.unload(remember = keepPosition)
+            loaded = false
         }
     }
 
     private companion object {
-        /** Grace period before freeing the decoder once the wallpaper is hidden. */
-        const val RELEASE_DELAY_MS = 2_500L
+        /**
+         * Grace period before freeing the decoder once the wallpaper is hidden.
+         * A paused decoder uses no CPU; keeping it a little longer makes quick
+         * app switches resume instantly.
+         */
+        const val RELEASE_DELAY_MS = 10_000L
     }
 }
