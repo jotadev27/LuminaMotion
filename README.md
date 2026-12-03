@@ -133,7 +133,9 @@ supported device: Android 8.0 (API 26).
 | `READ_MEDIA_VIDEO` (Android 13+) | List the videos on the device |
 | `READ_EXTERNAL_STORAGE` (Android 12 and below) | Same, on older versions |
 
-No internet permission is requested. Nothing leaves the device.
+No network permission of any kind is requested, and Android backups are
+turned off for the app, so your videos are never copied to the cloud or to
+another phone. Nothing leaves the device.
 
 ## License
 

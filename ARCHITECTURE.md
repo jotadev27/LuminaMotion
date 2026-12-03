@@ -106,6 +106,19 @@ com.jotadev27.luminamotion
   enabled. The renderer reuses one vertex buffer and cached GL locations, so
   drawing a frame allocates nothing (no GC pauses in the shared process).
 
+## Privacy
+
+- No `INTERNET` or `ACCESS_NETWORK_STATE` permission (the latter, merged in by
+  Media3, is removed with `tools:node="remove"`). No analytics or crash
+  reporting libraries.
+- `allowBackup="false"` plus backup / data-extraction rules that exclude every
+  domain: the private copy of the user's video is never sent to cloud backup or
+  copied to a new device (on Android 12+ `allowBackup` alone doesn't stop
+  device-to-device transfer).
+- No disk caches: Coil's disk cache is off and ExoPlayer has none. The only
+  files written are the wallpaper's video copy and poster, replaced when a new
+  video is applied and removed on uninstall or "Clear storage".
+
 ## Design tokens — `core/theme/`
 
 - Neutral warm near-black surfaces (`#0E0E0F` → `#38383C`), off-white text and
