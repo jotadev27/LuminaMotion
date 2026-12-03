@@ -36,12 +36,12 @@ class SelectedWallpaperRepositoryImpl(
         val uri = prefs.getString(KEY_VIDEO_URI, null) ?: return null
         return WallpaperSelection(
             videoUri = uri,
+            sourceUri = prefs.getString(KEY_SOURCE_URI, null),
             posterPath = prefs.getString(KEY_POSTER_PATH, null),
             posterPositionMs = prefs.getLong(KEY_POSTER_POSITION, 0L),
             scaleToFit = prefs.getBoolean(KEY_SCALE_TO_FIT, false),
             audioEnabled = prefs.getBoolean(KEY_AUDIO_ENABLED, false),
-            doubleTapToToggle = prefs.getBoolean(KEY_DOUBLE_TAP, true),
-            pauseOnPowerSave = prefs.getBoolean(KEY_PAUSE_ON_POWER_SAVE, true),
+            doubleTapToToggle = prefs.getBoolean(KEY_DOUBLE_TAP, false),
         )
     }
 
@@ -60,12 +60,12 @@ class SelectedWallpaperRepositoryImpl(
             // otherwise a reboot right after applying could lose the selection.
             prefs.edit(commit = true) {
                 putString(KEY_VIDEO_URI, selection.videoUri)
+                putString(KEY_SOURCE_URI, selection.sourceUri)
                 putString(KEY_POSTER_PATH, selection.posterPath)
                 putLong(KEY_POSTER_POSITION, selection.posterPositionMs)
                 putBoolean(KEY_SCALE_TO_FIT, selection.scaleToFit)
                 putBoolean(KEY_AUDIO_ENABLED, selection.audioEnabled)
                 putBoolean(KEY_DOUBLE_TAP, selection.doubleTapToToggle)
-                putBoolean(KEY_PAUSE_ON_POWER_SAVE, selection.pauseOnPowerSave)
             }
         }
     }
@@ -73,11 +73,11 @@ class SelectedWallpaperRepositoryImpl(
     private companion object {
         const val PREFS_NAME = "lumina_wallpaper"
         const val KEY_VIDEO_URI = "selected_video_uri"
+        const val KEY_SOURCE_URI = "selected_source_uri"
         const val KEY_POSTER_PATH = "selected_poster_path"
         const val KEY_POSTER_POSITION = "selected_poster_position"
         const val KEY_SCALE_TO_FIT = "selected_scale_to_fit"
         const val KEY_AUDIO_ENABLED = "selected_audio_enabled"
         const val KEY_DOUBLE_TAP = "selected_double_tap"
-        const val KEY_PAUSE_ON_POWER_SAVE = "selected_pause_on_power_save"
     }
 }

@@ -11,9 +11,11 @@ import com.jotadev27.luminamotion.domain.model.WallpaperSelection
 import com.jotadev27.luminamotion.domain.repository.WallpaperAssetRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -22,9 +24,10 @@ import kotlin.math.roundToInt
  *
  * 1. **Video** — a straight copy owned by the app (fast: no re-encoding), so the
  *    wallpaper survives reboots and the original being deleted.
- * 2. **Poster** — a JPEG of the video's first frame, shown whenever the video
- *    isn't running (Wallpaper Engine style). Playback always restarts from that
- *    same frame, so the hand-off is seamless.
+ * 2. **Poster** — a JPEG of the video's first frame, shown until the video's
+ *    first frame is decoded (Wallpaper Engine style).
+ *
+ * Runs in the background after the wallpaper is already applied.
  */
 class WallpaperAssetRepositoryImpl(
     context: Context,
@@ -32,36 +35,42 @@ class WallpaperAssetRepositoryImpl(
 
     private val appContext = context.applicationContext
 
-    override suspend fun prepare(
-        request: WallpaperRequest,
-        onProgress: (Float) -> Unit,
-    ): WallpaperSelection = withContext(Dispatchers.IO) {
-        val source = Uri.parse(request.sourceUri)
-        val dir = WallpaperStorage.directory(appContext)
-        val stamp = System.currentTimeMillis()
-        val video = File(dir, "video_$stamp.mp4")
-        val poster = File(dir, "poster_$stamp.jpg")
+    /**
+     * Copying and extracting the poster happen right after a wallpaper is
+     * applied, while the phone is busy starting it. A single low-priority
+     * thread keeps that work from competing with the UI and the wallpaper.
+     */
+    private val background = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "LuminaWallpaperCopy").apply { priority = Thread.MIN_PRIORITY }
+    }.asCoroutineDispatcher()
 
-        try {
-            copy(source, video, onProgress)
-            ensureActive()
-            val posterOk = writeFirstFramePoster(video, poster)
-            onProgress(1f)
-            WallpaperSelection(
-                videoUri = Uri.fromFile(video).toString(),
-                posterPath = poster.absolutePath.takeIf { posterOk },
-                posterPositionMs = 0L,
-                scaleToFit = request.scaleToFit,
-                audioEnabled = request.audioEnabled,
-                doubleTapToToggle = request.doubleTapToToggle,
-                pauseOnPowerSave = true,
-            )
-        } catch (t: Throwable) {
-            video.delete()
-            poster.delete()
-            throw t
+    override suspend fun prepare(request: WallpaperRequest): WallpaperSelection =
+        withContext(background) {
+            val source = Uri.parse(request.sourceUri)
+            val dir = WallpaperStorage.directory(appContext)
+            val stamp = System.currentTimeMillis()
+            val video = File(dir, "video_$stamp.mp4")
+            val poster = File(dir, "poster_$stamp.jpg")
+
+            try {
+                copy(source, video)
+                ensureActive()
+                val posterOk = writeFirstFramePoster(video, poster)
+                WallpaperSelection(
+                    videoUri = Uri.fromFile(video).toString(),
+                    sourceUri = request.sourceUri,
+                    posterPath = poster.absolutePath.takeIf { posterOk },
+                    posterPositionMs = 0L,
+                    scaleToFit = request.scaleToFit,
+                    audioEnabled = request.audioEnabled,
+                    doubleTapToToggle = request.doubleTapToToggle,
+                )
+            } catch (t: Throwable) {
+                video.delete()
+                poster.delete()
+                throw t
+            }
         }
-    }
 
     override suspend fun deleteUnused(keep: WallpaperSelection) = withContext(Dispatchers.IO) {
         val keepPaths = setOfNotNull(Uri.parse(keep.videoUri).path, keep.posterPath)
@@ -71,28 +80,19 @@ class WallpaperAssetRepositoryImpl(
         Unit
     }
 
-    private suspend fun copy(source: Uri, output: File, onProgress: (Float) -> Unit) {
-        val resolver = appContext.contentResolver
-        val total = runCatching {
-            resolver.openAssetFileDescriptor(source, "r")?.use { it.length }
-        }.getOrNull()?.takeIf { it > 0 } ?: -1L
-
-        val input = resolver.openInputStream(source) ?: error("Could not open the video")
-        withContext(Dispatchers.IO) {
-            input.use { inp ->
-                FileOutputStream(output).use { out ->
-                    val buffer = ByteArray(512 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        ensureActive()
-                        val read = inp.read(buffer)
-                        if (read < 0) break
-                        out.write(buffer, 0, read)
-                        copied += read
-                        if (total > 0) onProgress(copied.toFloat() / total)
-                    }
-                    out.fd.sync()
+    private suspend fun copy(source: Uri, output: File) = withContext(background) {
+        val input = appContext.contentResolver.openInputStream(source)
+            ?: error("Could not open the video")
+        input.use { inp ->
+            FileOutputStream(output).use { out ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    ensureActive()
+                    val read = inp.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
                 }
+                out.fd.sync()
             }
         }
     }

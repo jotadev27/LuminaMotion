@@ -6,14 +6,17 @@ package com.jotadev27.luminamotion.domain.model
  * [videoUri] points at the app's **own private copy** of the video (not the
  * gallery item), so the wallpaper survives reboots, the original being moved or
  * deleted, and media permission being revoked. It is only removed by
- * uninstalling the app or clearing its data from system settings.
+ * uninstalling the app or clearing its data from system settings. For the
+ * few seconds while that copy is being written, it points at the gallery item.
  */
 data class WallpaperSelection(
     val videoUri: String,
+    /** The gallery video this wallpaper was made from (null for old selections). */
+    val sourceUri: String?,
     /**
      * Still image of the video's first frame (Wallpaper Engine style). It is drawn
-     * whenever the video is not playing (boot, screen off → on, battery saver,
-     * playback errors), so the wallpaper never goes black.
+     * until the first video frame is ready (e.g. right after boot) and if the
+     * video can't be played, so the wallpaper never goes black.
      */
     val posterPath: String?,
     /** Where the poster frame was taken (0 = first frame); playback resumes from here. */
@@ -23,9 +26,10 @@ data class WallpaperSelection(
     val audioEnabled: Boolean,
     /** Double-tapping the live wallpaper toggles play/pause. */
     val doubleTapToToggle: Boolean,
-    /** Show the still poster instead of the video while battery saver is on. */
-    val pauseOnPowerSave: Boolean,
-)
+) {
+    /** Identifies the video regardless of where it's read from (gallery or copy). */
+    val contentKey: String get() = sourceUri ?: videoUri
+}
 
 /** What the user configured in the preview before applying. */
 data class WallpaperRequest(

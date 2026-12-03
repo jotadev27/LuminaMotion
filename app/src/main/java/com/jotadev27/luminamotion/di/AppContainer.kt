@@ -10,6 +10,9 @@ import com.jotadev27.luminamotion.domain.repository.VideoRepository
 import com.jotadev27.luminamotion.domain.repository.WallpaperAssetRepository
 import com.jotadev27.luminamotion.domain.usecase.ApplyWallpaperUseCase
 import com.jotadev27.luminamotion.domain.usecase.GetDeviceVideosUseCase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * Manual dependency container — the single composition root of the app.
@@ -40,7 +43,10 @@ class DefaultAppContainer(
     }
 
     override val getDeviceVideos by lazy { GetDeviceVideosUseCase(videoRepository) }
+    /** Work that must finish even after the screen that started it is gone. */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     override val applyWallpaper by lazy {
-        ApplyWallpaperUseCase(assetRepository, selectedWallpaperRepository)
+        ApplyWallpaperUseCase(assetRepository, selectedWallpaperRepository, appScope)
     }
 }

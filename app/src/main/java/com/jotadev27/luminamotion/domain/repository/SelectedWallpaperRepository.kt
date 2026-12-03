@@ -20,14 +20,11 @@ interface SelectedWallpaperRepository {
 
 /**
  * Turns a gallery video into wallpaper-ready assets owned by the app: a private
- * (optionally battery-optimized) copy of the video plus a poster image.
+ * copy of the video plus a first-frame poster image.
  */
 interface WallpaperAssetRepository {
-    /** [onProgress] receives 0..1. Throws if the video can't be read. */
-    suspend fun prepare(
-        request: WallpaperRequest,
-        onProgress: (Float) -> Unit,
-    ): WallpaperSelection
+    /** Throws if the video can't be read. */
+    suspend fun prepare(request: WallpaperRequest): WallpaperSelection
 
     /** Deletes every prepared file that [keep] doesn't reference. */
     suspend fun deleteUnused(keep: WallpaperSelection)
