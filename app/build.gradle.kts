@@ -30,6 +30,16 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Same optimizations as release (R8, no debug overhead), but signed with
+        // the local debug key so Android Studio can run it on a phone directly.
+        // Use this variant to judge speed: debug builds of Compose are several
+        // times slower, especially on low-end devices. Never publish it.
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
