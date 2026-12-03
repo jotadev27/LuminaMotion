@@ -13,7 +13,7 @@ dependencies that always point inward (UI → domain ← data).
    Android 13+, `READ_EXTERNAL_STORAGE` on earlier versions).
 3. **Home** shows a grid of the device's videos (thumbnails from the system's
    MediaStore cache).
-4. Tapping one opens **Preview** full-screen (play/pause, audio, scale to fit,
+4. Tapping one opens **Preview** full-screen (audio, scale to fit,
    double-tap option) → **Set as wallpaper** saves a private copy plus a
    first-frame poster and opens the system picker.
 
@@ -56,27 +56,55 @@ com.jotadev27.luminamotion
 
 ## Videos and live wallpaper
 
+- **Video list:** kept in memory and re-queried only when a MediaStore
+  `ContentObserver` reports a change, so returning to Home does no work.
 - **Thumbnails:** a Coil fetcher asks MediaStore for the system's cached
-  thumbnail (`loadThumbnail`), memory-cached by URI — no frame decoding while
-  scrolling.
-- **Preview:** `VideoPlayer` renders ExoPlayer on a plain `TextureView` (no
-  `PlayerView`/SurfaceView: no hidden controller inflation, no black hole while
-  the surface is created). The thumbnail is read from Coil's memory cache on the
-  first frame and stays on top until the first video frame. The player is only
-  created once the screen is RESUMED; screens switch without animation.
+  thumbnail (`loadThumbnail`) at the tile's real size, memory-cached by URI —
+  no frame decoding while scrolling. One load at a time on low-RAM or 4-core
+  phones, two otherwise.
+- **Main thread stays free:** every ExoPlayer (preview and wallpaper) lives on
+  its own thread inside `BackgroundVideoPlayer`. ExoPlayer blocks its calling
+  thread while building, detaching a surface and releasing the decoder; doing
+  that on the main thread froze taps and navigation, and the wallpaper shares
+  the app's process.
+- **Preview:** `VideoPlayer` shows the video on a plain `TextureView` (no
+  `PlayerView`: no hidden controller inflation). The player is owned by
+  `PreviewViewModel`, starts loading when the screen opens and survives
+  rotation. There is no low-resolution placeholder: the video fades in (150 ms)
+  on its first full-quality frame. Players are prepared paused and the clock
+  only starts on the first rendered frame (no fast catch-up at start). The
+  preview toggles sound by volume only, so it never stalls; taps don't pause
+  it. Fill mode crops with a TextureView transform; "scale to fit" stretches
+  the whole video to the screen. The video stays hidden until its first frame
+  and its proportions are known, so framing never jumps. Screens switch
+  without animation. Coil is tuned for low-end phones: one or two thumbnail
+  loads at a time, a small memory cache, no disk cache, no cross-fade.
 - **Splash:** shows the branded presentation ("DESIGN BY jotadev27") and, during
   it, prefetches the video list and the first thumbnails so Home opens filled.
-- **Apply:** `ApplyWallpaperUseCase` → `WallpaperAssetRepositoryImpl` copies the
-  video into **device-protected private storage**, saves a **poster JPEG of the
-  first frame**, stores the selection, deletes old files and opens the system
-  "Set wallpaper" screen. The wallpaper survives reboots and the original being
+- **Apply:** `ApplyWallpaperUseCase` first saves a selection that plays the
+  gallery video and opens the system "Set wallpaper" screen at once. Then, in
+  an app-wide scope, `WallpaperAssetRepositoryImpl` copies the video into
+  **device-protected private storage** and saves a **poster JPEG of the first
+  frame**; the selection switches to them and old files are deleted. The
+  wallpaper recognises the same video (`sourceUri`) and keeps playing. The
+  copy starts 4 s later on a single low-priority thread, so it doesn't compete
+  with the new wallpaper starting up. The system screen is opened *for a
+  result*: when the wallpaper was applied the app returns to the list without
+  reloading the preview's video. The wallpaper survives reboots and the original being
   deleted; only uninstalling or "Clear storage" removes it.
-- **VideoWallpaperService** (`directBootAware`): draws the poster with a one-shot
-  EGL context (`PosterRenderer`; EGL disconnects from the surface so the decoder
-  can attach afterwards). The ExoPlayer exists only while visible: hidden →
-  pause, then release after 2.5 s and draw the poster; visible → restart from the
-  poster frame. Audio track disabled when muted, small buffers, optional poster-only
-  in battery saver, touch events only when double-tap is enabled.
+- **VideoWallpaperService** (`directBootAware`): a single `WallpaperRenderer`
+  (its own GL thread and EGL context) owns the wallpaper surface for its whole
+  life. ExoPlayer decodes into the renderer's `SurfaceTexture`; video frames and
+  the poster are drawn as textures with the same crop/stretch math, so the surface
+  never changes producer (no black/white flashes) and framing doesn't depend on
+  OEM MediaCodec scaling. Playback only pauses on the user's double tap.
+  The decoder exists only while visible: hidden → pause, release after 10 s and
+  remember the position; the last frame stays in the texture, and when visible
+  again a new player continues from that position. The first-frame poster is
+  shown only until the first video frame (boot, new video, errors). Audio track
+  disabled when muted, small buffers, touch events only when double-tap is
+  enabled. The renderer reuses one vertex buffer and cached GL locations, so
+  drawing a frame allocates nothing (no GC pauses in the shared process).
 
 ## Design tokens — `core/theme/`
 
