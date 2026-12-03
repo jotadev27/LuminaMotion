@@ -8,10 +8,12 @@ data class PreviewUiState(
     val videoUri: String = "",
     val videoId: Long = 0L,
     val title: String = "",
-    val isPlaying: Boolean = true,
     val isAudioOn: Boolean = false,
-    val scaleToFit: Boolean = false,
-    val doubleTapToToggle: Boolean = true,
-    /** True while the private copy + poster are written (usually well under a second). */
+    /** On by default: stretching the whole video is the lightest framing. */
+    val scaleToFit: Boolean = true,
+    val doubleTapToToggle: Boolean = false,
+    /** True while the choice is saved (a few milliseconds). */
     val isApplying: Boolean = false,
+    /** The wallpaper was applied: the screen is closing, don't restart playback. */
+    val isDone: Boolean = false,
 )

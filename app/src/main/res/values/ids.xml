@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- View tags used by the preview's TextureView framing. -->
+    <item name="video_aspect" type="id" />
+    <item name="video_fit" type="id" />
+</resources>

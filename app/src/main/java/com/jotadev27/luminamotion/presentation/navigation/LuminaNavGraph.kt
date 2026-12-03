@@ -81,6 +81,10 @@ fun LuminaNavGraph(
         ) { entry ->
             WallpaperPreviewRoute(
                 onBack = { if (entry.isResumed()) navController.popBackStack() },
+                // Applied from the system screen: back to the list.
+                onApplied = {
+                    navController.popBackStack(LuminaDestination.Home.route, inclusive = false)
+                },
             )
         }
     }

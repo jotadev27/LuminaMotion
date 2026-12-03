@@ -6,6 +6,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.jotadev27.luminamotion.LuminaApp
+import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 import com.jotadev27.luminamotion.presentation.home.HomeViewModel
 import com.jotadev27.luminamotion.presentation.navigation.LuminaDestination
 import com.jotadev27.luminamotion.presentation.preview.PreviewViewModel
@@ -40,6 +41,13 @@ object LuminaViewModelFactory {
                 videoId = id,
                 videoTitle = title,
                 applyWallpaper = container.applyWallpaper,
+                playerFactory = {
+                    BackgroundVideoPlayer(
+                        this[APPLICATION_KEY] as LuminaApp,
+                        threadName = "LuminaPreviewPlayer",
+                        skipAudioWhenMuted = false,
+                    )
+                },
             )
         }
     }

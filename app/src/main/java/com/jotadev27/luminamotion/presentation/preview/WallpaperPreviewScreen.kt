@@ -1,10 +1,6 @@
 package com.jotadev27.luminamotion.presentation.preview
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,9 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,28 +46,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.foundation.Image
-import com.jotadev27.luminamotion.core.media.VideoThumbnail
-import com.jotadev27.luminamotion.core.media.rememberThumbnailPainter
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 import com.jotadev27.luminamotion.core.theme.Dimens
+import com.jotadev27.luminamotion.core.ui.BackArrow
 import com.jotadev27.luminamotion.core.ui.VideoPlayer
 import com.jotadev27.luminamotion.core.wallpaper.LiveWallpaperLauncher
 import com.jotadev27.luminamotion.presentation.LuminaViewModelFactory
-import kotlinx.coroutines.flow.first
 
 /** Stateful entry point wired to [PreviewViewModel] via the DI factory. */
 @Composable
 fun WallpaperPreviewRoute(
     onBack: () -> Unit,
+    onApplied: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: PreviewViewModel = viewModel(factory = LuminaViewModelFactory.Preview),
 ) {
@@ -82,10 +73,21 @@ fun WallpaperPreviewRoute(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
 
+    // Back from the system wallpaper screen: if it was applied, go straight
+    // back to the list instead of showing this preview again.
+    val chooser = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val applied = result.resultCode == Activity.RESULT_OK ||
+            LiveWallpaperLauncher.isActive(context)
+        viewModel.onChooserClosed(applied)
+        if (applied) onApplied()
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                PreviewEvent.LaunchWallpaperChooser -> LiveWallpaperLauncher.launch(context)
+                PreviewEvent.LaunchWallpaperChooser -> LiveWallpaperLauncher.open(context, chooser)
                 is PreviewEvent.ShowMessage -> snackbar.showSnackbar(event.text)
             }
         }
@@ -93,10 +95,10 @@ fun WallpaperPreviewRoute(
 
     WallpaperPreviewScreen(
         uiState = uiState,
+        player = viewModel.player,
         snackbar = snackbar,
         actions = PreviewActions(
             onBack = onBack,
-            onPlayToggled = viewModel::onPlayToggled,
             onAudioToggled = viewModel::onAudioToggled,
             onScaleToFitToggled = viewModel::onScaleToFitToggled,
             onDoubleTapOptionToggled = viewModel::onDoubleTapOptionToggled,
@@ -110,7 +112,6 @@ fun WallpaperPreviewRoute(
 /** Grouped callbacks so the stateless screen keeps a short signature. */
 class PreviewActions(
     val onBack: () -> Unit,
-    val onPlayToggled: () -> Unit,
     val onAudioToggled: () -> Unit,
     val onScaleToFitToggled: () -> Unit,
     val onDoubleTapOptionToggled: () -> Unit,
@@ -125,6 +126,7 @@ class PreviewActions(
 @Composable
 fun WallpaperPreviewScreen(
     uiState: PreviewUiState,
+    player: BackgroundVideoPlayer,
     snackbar: SnackbarHostState,
     actions: PreviewActions,
     modifier: Modifier = Modifier,
@@ -137,7 +139,7 @@ fun WallpaperPreviewScreen(
         val sidePanel = maxWidth >= Dimens.WideBreakpoint && maxWidth > maxHeight
         if (sidePanel) {
             Row(Modifier.fillMaxSize()) {
-                VideoStage(uiState, actions, Modifier.weight(1f).fillMaxHeight())
+                VideoStage(uiState, player, actions, Modifier.weight(1f).fillMaxHeight())
                 Column(
                     modifier = Modifier
                         .width(Dimens.SidePanelWidth)
@@ -151,7 +153,7 @@ fun WallpaperPreviewScreen(
                 }
             }
         } else {
-            VideoStage(uiState, actions, Modifier.fillMaxSize())
+            VideoStage(uiState, player, actions, Modifier.fillMaxSize())
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -184,73 +186,25 @@ fun WallpaperPreviewScreen(
     }
 }
 
-/** The video itself, the back button and the tap-to-pause surface. */
+/** The video itself (it just plays — taps don't pause it) and the back button. */
 @Composable
 private fun VideoStage(
     uiState: PreviewUiState,
+    player: BackgroundVideoPlayer,
     actions: PreviewActions,
     modifier: Modifier = Modifier,
 ) {
-    // Create the player only once the enter transition has finished (the entry
-    // reaches RESUMED). Building ExoPlayer + its decoder mid-animation is what
-    // made opening a video stutter on low-end phones; the cached thumbnail
-    // covers the gap.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var ready by remember { mutableStateOf(false) }
-    LaunchedEffect(lifecycle) {
-        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-        ready = true
-    }
-
     Box(modifier) {
-        var firstFrame by remember(uiState.videoUri) { mutableStateOf(false) }
-        if (ready && uiState.videoUri.isNotEmpty()) {
-            VideoPlayer(
-                videoUri = uiState.videoUri,
-                playWhenReady = uiState.isPlaying,
-                muted = !uiState.isAudioOn,
-                scaleToFit = uiState.scaleToFit,
-                onFirstFrame = { firstFrame = true },
-                onError = actions.onPlaybackError,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        // One thumbnail, drawn from the memory cache on the very first frame and
-        // kept on top until the video has a frame to show — never a black gap.
-        if (!firstFrame) {
-            val thumbnail = remember(uiState.videoUri) {
-                VideoThumbnail(uiState.videoUri, uiState.videoId)
-            }
-            Image(
-                painter = rememberThumbnailPainter(thumbnail),
-                contentDescription = null,
-                contentScale = if (uiState.scaleToFit) ContentScale.Fit else ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onTap = { actions.onPlayToggled() }) },
+        VideoPlayer(
+            player = player,
+            videoUri = uiState.videoUri,
+            playWhenReady = true,
+            muted = !uiState.isAudioOn,
+            scaleToFit = uiState.scaleToFit,
+            active = !uiState.isDone,
+            onError = actions.onPlaybackError,
+            modifier = Modifier.fillMaxSize(),
         )
-
-        AnimatedVisibility(
-            visible = !uiState.isPlaying && !uiState.isApplying,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = Color.White)
-            }
-        }
 
         Box(
             Modifier
@@ -276,7 +230,7 @@ private fun VideoStage(
                     contentColor = Color.White,
                 ),
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(BackArrow, contentDescription = "Back")
             }
             Spacer(Modifier.width(Dimens.Space2))
             Text(
