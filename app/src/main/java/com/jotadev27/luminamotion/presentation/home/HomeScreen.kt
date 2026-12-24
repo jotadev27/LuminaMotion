@@ -57,6 +57,7 @@ import com.jotadev27.luminamotion.core.media.VideoThumbnail
 import com.jotadev27.luminamotion.core.media.preloadThumbnails
 import com.jotadev27.luminamotion.core.theme.Dimens
 import com.jotadev27.luminamotion.core.theme.PaperFaint
+import com.jotadev27.luminamotion.core.ui.StatusBarBackground
 import com.jotadev27.luminamotion.core.ui.rememberAppVersion
 import com.jotadev27.luminamotion.domain.model.DeviceVideo
 import com.jotadev27.luminamotion.presentation.LuminaViewModelFactory
@@ -240,6 +241,8 @@ fun HomeScreen(
                 )
             }
         }
+
+        StatusBarBackground(MaterialTheme.colorScheme.background)
     }
 }
 
