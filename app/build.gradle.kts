@@ -39,6 +39,8 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             isDebuggable = false
+            // What Android Studio runs unless told otherwise.
+            isDefault = true
         }
     }
     compileOptions {
