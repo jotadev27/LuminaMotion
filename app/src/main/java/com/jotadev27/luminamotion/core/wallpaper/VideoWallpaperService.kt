@@ -206,10 +206,12 @@ class VideoWallpaperService : WallpaperService() {
                 if (sameVideo) {
                     player.moveSource(newSelection.videoUri)
                 } else {
-                    // Start the new video from its first frame.
+                    // Start the new video from its first frame. The system's
+                    // preview goes on from where the app's screen was, instead of
+                    // showing the beginning again every time it is opened.
                     userPaused = false
                     renderer?.showPoster()
-                    player.setSource(newSelection.videoUri)
+                    player.setSource(newSelection.videoUri, joinOther = isPreview)
                 }
                 player.setMuted(!newSelection.audioEnabled)
             }

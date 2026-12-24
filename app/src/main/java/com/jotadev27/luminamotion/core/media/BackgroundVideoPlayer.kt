@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -88,6 +89,8 @@ class BackgroundVideoPlayer(
     private val main = Handler(Looper.getMainLooper())
 
     // --- Confined to [thread] -------------------------------------------------
+    /** Only written there; other players look for the one with their video. */
+    @Volatile
     private var source: String? = null
     private var player: ExoPlayer? = null
     private var surface: Surface? = null
@@ -151,11 +154,14 @@ class BackgroundVideoPlayer(
         players += this
     }
 
-    /** Selects [uri], from its start. Nothing is decoded until [play]. */
-    fun setSource(uri: String) = post {
+    /**
+     * Selects [uri]. Nothing is decoded until [play]. It begins at the start or,
+     * if [joinOther], where another player of the app is in that same video.
+     */
+    fun setSource(uri: String, joinOther: Boolean = false) = post {
         releaseCurrent()
         source = uri
-        positionMs = 0L
+        positionMs = if (joinOther) positionInOtherPlayer(uri) else 0L
         attempts = 0
     }
 
@@ -311,6 +317,16 @@ class BackgroundVideoPlayer(
         return idle.isNotEmpty()
     }
 
+    /** Waits (briefly) for the other player's thread, never the main one. */
+    private fun positionInOtherPlayer(uri: String): Long {
+        // The newest one: that's the screen the user comes from.
+        val other = players.lastOrNull { it !== this && it.source == uri } ?: return 0L
+        val answer = ArrayBlockingQueue<Long>(1)
+        other.post { answer.offer(other.player?.currentPosition ?: other.positionMs) }
+        val position = answer.poll(JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS) ?: return 0L
+        return resumePointMs(uri, position)
+    }
+
     private fun suspendNow(onFreed: () -> Unit = {}) {
         wantsToPlay = false
         handler.removeCallbacks(retry)
@@ -337,6 +353,9 @@ class BackgroundVideoPlayer(
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             } ?: return stoppedMs
             extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            val fps = runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0)
+                .takeIf { it > 0 } ?: USUAL_FPS
             fun keyFrameMs(mode: Int): Long? {
                 extractor.seekTo(stoppedMs * 1000, mode)
                 return extractor.sampleTime.takeIf { it >= 0 }?.let { it / 1000 }
@@ -347,7 +366,7 @@ class BackgroundVideoPlayer(
                 // Slightly past it: the two clocks may differ by a frame or two,
                 // and landing just before means decoding from the previous one.
                 next != null && next - stoppedMs <= MAX_SKIP_MS -> next + KEY_FRAME_MARGIN_MS
-                stoppedMs - previous <= MAX_CATCH_UP_MS -> stoppedMs
+                (stoppedMs - previous) * fps / 1000 <= MAX_CATCH_UP_FRAMES -> stoppedMs
                 next != null -> next + KEY_FRAME_MARGIN_MS
                 else -> 0L
             }
@@ -389,10 +408,15 @@ class BackgroundVideoPlayer(
         val RETRY_DELAYS_MS = longArrayOf(300, 1_000, 2_500)
         const val FIRST_FRAME_TIMEOUT_MS = 6_000L
         const val HEALTHY_AFTER_MS = 10_000L
+        const val JOIN_TIMEOUT_MS = 300L
 
         const val MAX_SKIP_MS = 1_000L
-        /** Video that can be decoded without the wait being annoying. */
-        const val MAX_CATCH_UP_MS = 5_000L
+        /**
+         * What can be decoded without the wait being annoying. In frames, not
+         * time: photo slideshows have one per second and cost next to nothing.
+         */
+        const val MAX_CATCH_UP_FRAMES = 300L
+        const val USUAL_FPS = 30
         const val KEY_FRAME_MARGIN_MS = 100L
     }
 }
