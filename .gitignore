@@ -59,14 +59,31 @@ GEMINI.md
 Thumbs.db
 desktop.ini
 
-# --- Screen recordings / local media used for testing ---
+# --- Videos, screenshots and recordings used for testing (NEVER commit) ---
 *.mp4
-!docs/**/*.mp4
+*.mov
+*.m4v
+*.mkv
+*.webm
+*.3gp
+*.avi
+*.raw
+captures/
+screenshots/
+recordings/
+Screenshot*
+Screenrecord*
+screen-*.png
 
-# --- Logs and temporary files ---
+# --- Logs, dumps, caches and temporary files ---
 *.log
 *.tmp
 *.bak
+*.hprof
+*.trace
+.cache/
+logcat*.txt
+bugreport*
 hs_err_pid*
 
 # --- macOS metadata written on non-APFS (exFAT/FAT) disks ---
