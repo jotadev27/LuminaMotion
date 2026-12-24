@@ -28,8 +28,12 @@
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.LuminaMotion">
+        <!-- assetsPaths: applying a wallpaper makes Android recolor the system,
+             which would restart this screen. Lumina has its own fixed colors, so
+             there is nothing to reload. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="assetsPaths"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.LuminaMotion.Starting">
