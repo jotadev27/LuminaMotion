@@ -14,6 +14,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -118,6 +119,7 @@ class BackgroundVideoPlayer(
         rememberedPositionMs = null
         player = ExoPlayer.Builder(appContext)
             .setLooper(thread.looper)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(appContext, SeamlessLoopExtractorsFactory()))
             .setLoadControl(
                 // Local files: tiny buffers are enough and save RAM.
                 DefaultLoadControl.Builder()
