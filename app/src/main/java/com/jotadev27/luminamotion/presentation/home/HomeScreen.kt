@@ -59,6 +59,7 @@ import com.jotadev27.luminamotion.core.theme.Dimens
 import com.jotadev27.luminamotion.core.theme.PaperFaint
 import com.jotadev27.luminamotion.core.ui.StatusBarBackground
 import com.jotadev27.luminamotion.core.ui.rememberAppVersion
+import com.jotadev27.luminamotion.core.ui.rememberHaptics
 import com.jotadev27.luminamotion.domain.model.DeviceVideo
 import com.jotadev27.luminamotion.presentation.LuminaViewModelFactory
 import com.jotadev27.luminamotion.presentation.home.components.VideoGridItem
@@ -279,8 +280,12 @@ private fun Message(
         )
         if (action != null && onAction != null) {
             Spacer(Modifier.height(Dimens.Space2))
+            val haptics = rememberHaptics()
             Button(
-                onClick = onAction,
+                onClick = {
+                    haptics.tap()
+                    onAction()
+                },
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,

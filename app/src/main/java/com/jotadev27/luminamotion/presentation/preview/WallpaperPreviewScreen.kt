@@ -54,6 +54,7 @@ import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 import com.jotadev27.luminamotion.core.theme.Dimens
 import com.jotadev27.luminamotion.core.ui.BackArrow
 import com.jotadev27.luminamotion.core.ui.VideoPlayer
+import com.jotadev27.luminamotion.core.ui.rememberHaptics
 import com.jotadev27.luminamotion.core.wallpaper.LiveWallpaperLauncher
 import com.jotadev27.luminamotion.domain.model.ContentBounds
 import com.jotadev27.luminamotion.presentation.LuminaViewModelFactory
@@ -191,6 +192,7 @@ private fun VideoStage(
     actions: PreviewActions,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberHaptics()
     Box(modifier) {
         VideoPlayer(
             player = player,
@@ -222,7 +224,10 @@ private fun VideoStage(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
-                onClick = actions.onBack,
+                onClick = {
+                    haptics.tap()
+                    actions.onBack()
+                },
                 colors = IconButtonDefaults.iconButtonColors(
                     containerColor = Color.Black.copy(alpha = 0.35f),
                     contentColor = Color.White,
@@ -244,12 +249,16 @@ private fun VideoStage(
 
 @Composable
 private fun ColumnScope.Options(uiState: PreviewUiState, actions: PreviewActions) {
+    val haptics = rememberHaptics()
     OptionRow("Enable audio", uiState.isAudioOn, actions.onAudioToggled)
     OptionRow("Scale to fit", uiState.scaleToFit, actions.onScaleToFitToggled)
     OptionRow("Double-tap to pause/resume", uiState.doubleTapToToggle, actions.onDoubleTapOptionToggled)
     Spacer(Modifier.height(Dimens.Space4))
     Button(
-        onClick = actions.onSetWallpaper,
+        onClick = {
+            haptics.confirm()
+            actions.onSetWallpaper()
+        },
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp),
@@ -269,6 +278,7 @@ private fun OptionRow(
     checked: Boolean,
     onToggle: () -> Unit,
 ) {
+    val haptics = rememberHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -284,7 +294,10 @@ private fun OptionRow(
         )
         Switch(
             checked = checked,
-            onCheckedChange = { onToggle() },
+            onCheckedChange = {
+                haptics.toggle(it)
+                onToggle()
+            },
             colors = SwitchDefaults.colors(
                 checkedTrackColor = MaterialTheme.colorScheme.primary,
                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
