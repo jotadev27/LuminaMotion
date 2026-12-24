@@ -1,12 +1,17 @@
 package com.jotadev27.luminamotion.core.wallpaper
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
-import androidx.core.os.UserManagerCompat
+import androidx.core.content.ContextCompat
 import com.jotadev27.luminamotion.LuminaApp
 import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 import com.jotadev27.luminamotion.domain.model.WallpaperSelection
@@ -25,21 +30,22 @@ import kotlinx.coroutines.withContext
 /**
  * Renders the user's chosen video as a live wallpaper, Wallpaper-Engine style:
  * a **poster image** (the video's first frame) is on screen whenever the video
- * isn't running.
+ * isn't ready yet.
  *
  * Drawing is done by a single [WallpaperRenderer] that owns the surface; the
  * decoder only ever renders into the renderer's texture. See that class for
  * why (no flashes, consistent crop/fit on every device).
  *
- * Playback only pauses when the user double-taps (if that option is on).
- * Hiding the wallpaper — opening an app, pressing the power button — doesn't
- * count as a pause: the video simply continues from the same spot when it's
- * visible again.
+ * The video plays, with its sound if enabled, whenever the wallpaper is on
+ * screen. Opening an app on top silences and freezes it, and going back
+ * continues at once: the decoder stays ready while the phone is in use. Only
+ * the user's double tap (if that option is on) really pauses it, and nothing
+ * stops it for good: if a decoder fails, it keeps trying.
  *
  * Battery strategy:
- * - While hidden nothing is decoded: playback pauses at once and, after a
- *   grace period, the decoder is **released**. The last frame stays on screen
- *   and the position is remembered, so it continues seamlessly.
+ * - While hidden nothing is decoded. The idle decoder is freed when the screen
+ *   turns off, after a long time under another app, or if memory runs low, and
+ *   made ready again as the screen turns on, before the user unlocks.
  * - The audio track is disabled entirely (not just muted) when sound is off.
  * - Tiny playback buffers: the file is local, there's nothing to prefetch.
  * - Touch events are only requested from the launcher when double-tap is on.
@@ -53,11 +59,22 @@ import kotlinx.coroutines.withContext
  */
 class VideoWallpaperService : WallpaperService() {
 
+    private val engines = mutableSetOf<VideoEngine>()
+
     override fun onCreateEngine(): Engine = VideoEngine()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // UI_HIDDEN only says the app's own screen was closed.
+        val short = level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE
+        if (short) engines.forEach { it.freeIfHidden() }
+    }
 
     private inner class VideoEngine : Engine() {
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private val container = (application as LuminaApp).container
+        private val powerManager = getSystemService(PowerManager::class.java)
 
         /** Decodes on its own thread: nothing here ever blocks the app's UI. */
         private val player = BackgroundVideoPlayer(
@@ -65,8 +82,6 @@ class VideoWallpaperService : WallpaperService() {
             threadName = "LuminaWallpaperPlayer",
             skipAudioWhenMuted = true,
         )
-        /** Whether [player] currently holds a decoder (main-thread view). */
-        private var loaded = false
 
         private var renderer: WallpaperRenderer? = null
         private var surfaceWidth = 0
@@ -77,14 +92,11 @@ class VideoWallpaperService : WallpaperService() {
         private var selection: WallpaperSelection? = null
         private var poster: Bitmap? = null
         private var posterJob: Job? = null
-        private var releaseJob: Job? = null
+        private var retryJob: Job? = null
 
         private var visibleNow = false
         /** User paused via double tap — the only real "pause". */
         private var userPaused = false
-        /** The video that failed to play; we stop retrying it until it changes. */
-        private var failedUri: String? = null
-        private var failedWhileLocked = false
 
         private val gestureDetector = GestureDetector(
             applicationContext,
@@ -100,8 +112,24 @@ class VideoWallpaperService : WallpaperService() {
             },
         )
 
+        private val screenReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val turnedOn = intent.action == Intent.ACTION_SCREEN_ON
+                if (turnedOn && !visibleNow && !userPaused && canPlay()) player.prepare()
+                // After prepare(), so what it opened isn't kept forever.
+                update()
+            }
+        }
+
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            engines += this
+            ContextCompat.registerReceiver(
+                this@VideoWallpaperService,
+                screenReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) },
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
             player.callback = object : BackgroundVideoPlayer.Callback {
                 override fun onVideoSize(width: Int, height: Int) {
                     videoWidth = width
@@ -110,13 +138,16 @@ class VideoWallpaperService : WallpaperService() {
                 }
 
                 override fun onError() {
-                    failedUri = selection?.videoUri
-                    failedWhileLocked = !UserManagerCompat.isUserUnlocked(applicationContext)
-                    releasePlayer(keepPosition = false)
                     renderer?.showPoster()
+                    // Never give up for good: a wallpaper has to last for weeks.
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
+                        delay(ERROR_RETRY_MS)
+                        update()
+                    }
                 }
             }
-            (application as LuminaApp).container.selectedWallpaperRepository
+            container.selectedWallpaperRepository
                 .observeSelection()
                 .distinctUntilChanged()
                 .onEach(::onSelectionChanged)
@@ -133,14 +164,17 @@ class VideoWallpaperService : WallpaperService() {
             // keep playing (the next decoder simply reads the copy).
             val sameVideo = previous != null && newSelection != null &&
                 previous.contentKey == newSelection.contentKey
-            if (!sameVideo) {
-                userPaused = false
-                failedUri = null
-                // Start the new video from its first frame.
-                releasePlayer(keepPosition = false)
-                renderer?.showPoster()
+            if (newSelection != null) {
+                if (sameVideo) {
+                    player.moveSource(newSelection.videoUri)
+                } else {
+                    // Start the new video from its first frame.
+                    userPaused = false
+                    renderer?.showPoster()
+                    player.setSource(newSelection.videoUri)
+                }
+                player.setMuted(!newSelection.audioEnabled)
             }
-            player.setMuted(newSelection?.audioEnabled != true)
             if (newSelection?.posterPath != previous?.posterPath) loadPoster(newSelection?.posterPath)
             update()
         }
@@ -188,21 +222,14 @@ class VideoWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             visibleNow = visible
-            if (visible && failedWhileLocked && UserManagerCompat.isUserUnlocked(applicationContext)) {
-                // e.g. an old gallery URI that wasn't readable before unlock.
-                failedUri = null
-                failedWhileLocked = false
-            }
             update()
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             // The decoder must stop writing into the renderer's texture before
             // it goes away. Rare (wallpaper change, rotation), so waiting is fine.
-            releaseJob?.cancel()
             player.setSurface(null)
-            player.unloadAndWait(remember = true)
-            loaded = false
+            player.suspendAndWait()
             renderer?.release()
             renderer = null
             super.onSurfaceDestroyed(holder)
@@ -214,77 +241,52 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         override fun onDestroy() {
-            releaseJob?.cancel()
+            engines -= this
+            runCatching { unregisterReceiver(screenReceiver) }
+            scope.cancel()
             player.release()
             renderer?.release()
             renderer = null
-            scope.cancel()
             poster = null
             super.onDestroy()
         }
 
-        // --- Playback state machine ----------------------------------------
+        fun freeIfHidden() {
+            if (!visibleNow) player.suspendPlayback()
+        }
 
+        // --- Playback ------------------------------------------------------
+
+        /** Brings the player in line with what's on screen. Safe to repeat. */
         private fun update() {
-            val current = selection
-            val canPlay = renderer?.videoSurface != null && surfaceWidth > 0 && current != null &&
-                current.videoUri != failedUri
-
-            when {
-                canPlay && visibleNow && !userPaused -> {
-                    releaseJob?.cancel()
-                    releaseJob = null
-                    if (!loaded) startPlayer(current!!)
-                    player.setPlaying(true)
-                }
-                canPlay && visibleNow -> {
-                    // Paused by the user while on screen: keep the frame they
-                    // paused on; an idle decoder costs almost nothing.
-                    player.setPlaying(false)
-                }
-                else -> {
-                    player.setPlaying(false)
-                    if (loaded) scheduleRelease()
-                }
+            if (canPlay() && visibleNow && !userPaused) {
+                renderer?.showVideo()
+                player.play()
+                return
             }
+            player.pause(
+                keepReadyMs = when {
+                    visibleNow -> null
+                    powerManager.isInteractive -> KEEP_READY_MS
+                    else -> SCREEN_OFF_KEEP_READY_MS
+                },
+            )
         }
 
-        private fun scheduleRelease() {
-            if (releaseJob?.isActive == true) return
-            releaseJob = scope.launch {
-                delay(RELEASE_DELAY_MS)
-                releasePlayer(keepPosition = true)
-            }
-        }
-
-        private fun startPlayer(current: WallpaperSelection) {
-            val target = renderer ?: return
-            target.showVideo()
-            player.setMuted(!current.audioEnabled)
-            // Continues from where it was hidden, or starts on the poster frame.
-            player.load(current.videoUri, startMs = null)
-            loaded = true
-        }
-
-        /**
-         * Frees the decoder (on the player's thread). With [keepPosition] the
-         * next start continues from the same spot, and the last frame stays on
-         * screen meanwhile.
-         */
-        private fun releasePlayer(keepPosition: Boolean) {
-            releaseJob?.cancel()
-            releaseJob = null
-            player.unload(remember = keepPosition)
-            loaded = false
-        }
+        private fun canPlay() =
+            renderer?.videoSurface != null && surfaceWidth > 0 && selection != null
     }
 
     private companion object {
         /**
-         * Grace period before freeing the decoder once the wallpaper is hidden.
-         * A paused decoder uses no CPU; keeping it a little longer makes quick
-         * app switches resume instantly.
+         * How long the idle decoder is kept under another app. It uses no CPU,
+         * and having it ready is what makes going back home instant.
          */
-        const val RELEASE_DELAY_MS = 10_000L
+        const val KEEP_READY_MS = 30 * 60_000L
+
+        /** With the screen off nobody is about to go back home. */
+        const val SCREEN_OFF_KEEP_READY_MS = 15_000L
+
+        const val ERROR_RETRY_MS = 15_000L
     }
 }

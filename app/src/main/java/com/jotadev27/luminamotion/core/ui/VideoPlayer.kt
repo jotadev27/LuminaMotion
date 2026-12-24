@@ -24,6 +24,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jotadev27.luminamotion.R
 import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 
+/** Enough to look at the system's screen and come back. */
+private const val KEEP_READY_MS = 60_000L
+
 /**
  * Shows [player]'s video on a plain [TextureView].
  *
@@ -34,15 +37,15 @@ import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
  *   first full-quality frame is on screen.
  * - Fill (crop) framing is a TextureView transform, applied before the first
  *   frame is visible, so it never jumps.
- * - On STOP the decoder is freed (it never competes with the wallpaper's
- *   decoder or runs in the background); on RESUME it continues where it was,
- *   unless the screen is closing ([active] = false).
+ * - On STOP it freezes, with the decoder ready for a while: coming back from
+ *   the system's "Set wallpaper" screen continues at once and at the same
+ *   frame. On RESUME it continues, unless the screen is closing ([active] =
+ *   false). The player itself knows whether it has a video open, so this also
+ *   holds if the activity was recreated while it was behind another one.
  */
 @Composable
 fun VideoPlayer(
     player: BackgroundVideoPlayer,
-    videoUri: String,
-    playWhenReady: Boolean,
     muted: Boolean,
     scaleToFit: Boolean,
     /** false once the screen is closing: don't restart playback on return. */
@@ -53,23 +56,19 @@ fun VideoPlayer(
     val currentActive by rememberUpdatedState(active)
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnError by rememberUpdatedState(onError)
-    var firstFrame by remember { mutableStateOf(false) }
+    var hasFrame by remember { mutableStateOf(false) }
     var videoAspect by remember { mutableFloatStateOf(0f) }
     val alpha by animateFloatAsState(
         // Hidden until it can be shown with its final framing: in fill mode
         // that needs the video's proportions, otherwise the first frames would
         // appear stretched and then jump.
-        targetValue = if (firstFrame && (scaleToFit || videoAspect > 0f)) 1f else 0f,
+        targetValue = if (hasFrame && (scaleToFit || videoAspect > 0f)) 1f else 0f,
         animationSpec = tween(150),
         label = "videoFadeIn",
     )
 
     DisposableEffect(player) {
         player.callback = object : BackgroundVideoPlayer.Callback {
-            override fun onFirstFrame() {
-                firstFrame = true
-            }
-
             override fun onVideoSize(width: Int, height: Int) {
                 videoAspect = width.toFloat() / height
             }
@@ -79,20 +78,13 @@ fun VideoPlayer(
         onDispose { player.callback = null }
     }
 
-    DisposableEffect(lifecycleOwner, player, videoUri) {
-        var stopped = false
+    DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> {
-                    stopped = true
-                    player.unload(remember = true)
-                }
+                Lifecycle.Event.ON_STOP -> player.pause(KEEP_READY_MS)
                 // RESUME (not START): an activity result — e.g. "wallpaper
                 // applied, closing" — is delivered between the two.
-                Lifecycle.Event.ON_RESUME -> if (stopped && currentActive) {
-                    stopped = false
-                    player.load(videoUri, startMs = null)
-                }
+                Lifecycle.Event.ON_RESUME -> if (currentActive) player.play()
                 else -> Unit
             }
         }
@@ -100,14 +92,13 @@ fun VideoPlayer(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(player, playWhenReady) { player.setPlaying(playWhenReady) }
     LaunchedEffect(player, muted) { player.setMuted(muted) }
 
     AndroidView(
         modifier = modifier.graphicsLayer { this.alpha = alpha },
         factory = { ctx ->
             TextureView(ctx).also { view ->
-                view.surfaceTextureListener = SurfaceBridge(player)
+                view.surfaceTextureListener = SurfaceBridge(player) { hasFrame = true }
                 view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                     (v as TextureView).applyFraming()
                 }
@@ -122,8 +113,10 @@ fun VideoPlayer(
 }
 
 /** Hands the TextureView's surface to the player and takes it back safely. */
-private class SurfaceBridge(private val player: BackgroundVideoPlayer) :
-    TextureView.SurfaceTextureListener {
+private class SurfaceBridge(
+    private val player: BackgroundVideoPlayer,
+    private val onFrame: () -> Unit,
+) : TextureView.SurfaceTextureListener {
 
     private var surface: Surface? = null
 
@@ -145,7 +138,7 @@ private class SurfaceBridge(private val player: BackgroundVideoPlayer) :
     }
 
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = onFrame()
 }
 
 /**
@@ -153,15 +146,16 @@ private class SurfaceBridge(private val player: BackgroundVideoPlayer) :
  * default, so no transform). Otherwise: crop to fill, keeping proportions.
  */
 private fun TextureView.applyFraming() {
+    val w = width.toFloat()
+    val h = height.toFloat()
+    if (w <= 0f || h <= 0f) return
     val fit = getTag(R.id.video_fit) as? Boolean ?: false
     if (fit) {
         setTransform(null)
         return
     }
     val aspect = getTag(R.id.video_aspect) as? Float ?: 0f
-    val w = width.toFloat()
-    val h = height.toFloat()
-    if (w <= 0f || h <= 0f || aspect <= 0f) return
+    if (aspect <= 0f) return
     val ratio = aspect / (w / h)
     val (sx, sy) = if (ratio > 1f) ratio to 1f else 1f to 1f / ratio
     setTransform(Matrix().apply { setScale(sx, sy, w / 2f, h / 2f) })

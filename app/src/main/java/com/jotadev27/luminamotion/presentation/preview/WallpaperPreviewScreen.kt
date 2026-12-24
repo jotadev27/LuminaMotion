@@ -197,8 +197,6 @@ private fun VideoStage(
     Box(modifier) {
         VideoPlayer(
             player = player,
-            videoUri = uiState.videoUri,
-            playWhenReady = true,
             muted = !uiState.isAudioOn,
             scaleToFit = uiState.scaleToFit,
             active = !uiState.isDone,

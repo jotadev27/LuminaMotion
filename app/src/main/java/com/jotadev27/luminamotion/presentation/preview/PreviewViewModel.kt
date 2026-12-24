@@ -40,7 +40,10 @@ class PreviewViewModel(
      * first frame arrives sooner and the UI never waits for it. Lives as long
      * as the screen (survives rotation on tablets) and is released with it.
      */
-    val player: BackgroundVideoPlayer = playerFactory().also { it.load(videoUri, startMs = 0L) }
+    val player: BackgroundVideoPlayer = playerFactory().also {
+        it.setSource(videoUri)
+        it.play()
+    }
 
     private val _uiState = MutableStateFlow(
         PreviewUiState(
