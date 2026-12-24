@@ -55,6 +55,7 @@ import com.jotadev27.luminamotion.core.theme.Dimens
 import com.jotadev27.luminamotion.core.ui.BackArrow
 import com.jotadev27.luminamotion.core.ui.VideoPlayer
 import com.jotadev27.luminamotion.core.wallpaper.LiveWallpaperLauncher
+import com.jotadev27.luminamotion.domain.model.ContentBounds
 import com.jotadev27.luminamotion.presentation.LuminaViewModelFactory
 
 /** Stateful entry point wired to [PreviewViewModel] via the DI factory. */
@@ -96,6 +97,7 @@ fun WallpaperPreviewRoute(
             onAudioToggled = viewModel::onAudioToggled,
             onScaleToFitToggled = viewModel::onScaleToFitToggled,
             onDoubleTapOptionToggled = viewModel::onDoubleTapOptionToggled,
+            onContentChecked = viewModel::onContentChecked,
             onPlaybackError = viewModel::onPlaybackError,
             onSetWallpaper = viewModel::onSetWallpaper,
         ),
@@ -109,6 +111,7 @@ class PreviewActions(
     val onAudioToggled: () -> Unit,
     val onScaleToFitToggled: () -> Unit,
     val onDoubleTapOptionToggled: () -> Unit,
+    val onContentChecked: (ContentBounds?) -> Unit,
     val onPlaybackError: () -> Unit,
     val onSetWallpaper: () -> Unit,
 )
@@ -193,6 +196,9 @@ private fun VideoStage(
             player = player,
             muted = !uiState.isAudioOn,
             scaleToFit = uiState.scaleToFit,
+            contentBounds = uiState.contentBounds,
+            isContentChecked = uiState.isContentChecked,
+            onContentChecked = actions.onContentChecked,
             active = !uiState.isDone,
             onError = actions.onPlaybackError,
             modifier = Modifier.fillMaxSize(),

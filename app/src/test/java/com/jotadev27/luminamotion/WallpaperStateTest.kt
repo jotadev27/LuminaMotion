@@ -19,6 +19,7 @@ class WallpaperStateTest {
         scaleToFit = true,
         audioEnabled = false,
         doubleTapToToggle = false,
+        contentBounds = null,
     )
 
     private fun state(

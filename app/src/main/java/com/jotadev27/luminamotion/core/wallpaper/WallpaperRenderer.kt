@@ -14,6 +14,7 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
+import com.jotadev27.luminamotion.domain.model.ContentBounds
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -69,6 +70,7 @@ internal class WallpaperRenderer(windowSurface: Surface) {
     private var width = 0
     private var height = 0
     private var fit = false
+    private var bounds = FULL_FRAME
     private var posterWidth = 0
     private var posterHeight = 0
     private var videoWidth = 0
@@ -89,8 +91,13 @@ internal class WallpaperRenderer(windowSurface: Surface) {
         draw()
     }
 
-    fun setFit(fit: Boolean) = handler.post {
+    /**
+     * [fit]: stretch the whole picture to the screen, leaving out black bars
+     * that are part of the file ([bounds]). Otherwise crop to fill.
+     */
+    fun setFraming(fit: Boolean, bounds: ContentBounds?) = handler.post {
         this.fit = fit
+        this.bounds = bounds ?: FULL_FRAME
         draw()
     }
 
@@ -200,9 +207,9 @@ internal class WallpaperRenderer(windowSurface: Surface) {
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             if (showVideo && videoFrameReady && videoWidth > 0 && videoHeight > 0) {
-                drawQuad(videoProgram, videoLocations, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTexture, videoWidth, videoHeight, texMatrix, VIDEO_UV)
+                drawQuad(videoProgram, videoLocations, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, videoTexture, videoWidth, videoHeight, texMatrix, flipped = true)
             } else if (posterWidth > 0 && posterHeight > 0) {
-                drawQuad(posterProgram, posterLocations, GLES20.GL_TEXTURE_2D, posterTexture, posterWidth, posterHeight, IDENTITY, POSTER_UV)
+                drawQuad(posterProgram, posterLocations, GLES20.GL_TEXTURE_2D, posterTexture, posterWidth, posterHeight, IDENTITY, flipped = false)
             }
             EGL14.eglSwapBuffers(display, eglSurface)
         } catch (_: RuntimeException) {
@@ -218,7 +225,8 @@ internal class WallpaperRenderer(windowSurface: Surface) {
         contentWidth: Int,
         contentHeight: Int,
         matrix: FloatArray,
-        uv: FloatArray,
+        /** SurfaceTexture coords grow upwards; bitmaps have row 0 at the top. */
+        flipped: Boolean,
     ) {
         // Same rule for poster and video. "Scale to fit": the whole picture
         // stretched to the screen. Otherwise: crop to fill, keeping proportions.
@@ -232,11 +240,14 @@ internal class WallpaperRenderer(windowSurface: Surface) {
         } else {
             sx = 1f; sy = 1f / ratio
         }
+        val part = if (fit) bounds else FULL_FRAME
+        val top = if (flipped) 1f - part.top else part.top
+        val bottom = if (flipped) 1f - part.bottom else part.bottom
         // BL, BR, TL, TR → (x, y, u, v)
-        vertices[0] = -sx; vertices[1] = -sy; vertices[2] = uv[0]; vertices[3] = uv[1]
-        vertices[4] = sx; vertices[5] = -sy; vertices[6] = uv[2]; vertices[7] = uv[3]
-        vertices[8] = -sx; vertices[9] = sy; vertices[10] = uv[4]; vertices[11] = uv[5]
-        vertices[12] = sx; vertices[13] = sy; vertices[14] = uv[6]; vertices[15] = uv[7]
+        vertices[0] = -sx; vertices[1] = -sy; vertices[2] = part.left; vertices[3] = bottom
+        vertices[4] = sx; vertices[5] = -sy; vertices[6] = part.right; vertices[7] = bottom
+        vertices[8] = -sx; vertices[9] = sy; vertices[10] = part.left; vertices[11] = top
+        vertices[12] = sx; vertices[13] = sy; vertices[14] = part.right; vertices[15] = top
         vertexBuffer.position(0)
         vertexBuffer.put(vertices)
 
@@ -335,11 +346,7 @@ internal class WallpaperRenderer(windowSurface: Surface) {
     private companion object {
         val IDENTITY = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
 
-        // Texture coords for BL, BR, TL, TR.
-        // Bitmaps have row 0 at the top (v = 0) …
-        val POSTER_UV = floatArrayOf(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f)
-        // … SurfaceTexture coords are GL-style and corrected by its transform matrix.
-        val VIDEO_UV = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
+        val FULL_FRAME = ContentBounds(0f, 0f, 1f, 1f)
 
         const val VERTEX =
             "attribute vec4 aPos; attribute vec4 aTex; uniform mat4 uTexMatrix; varying vec2 vTex;" +

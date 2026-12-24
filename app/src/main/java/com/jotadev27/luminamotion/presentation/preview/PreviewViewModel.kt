@@ -3,6 +3,7 @@ package com.jotadev27.luminamotion.presentation.preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
+import com.jotadev27.luminamotion.domain.model.ContentBounds
 import com.jotadev27.luminamotion.domain.model.WallpaperSelection
 import com.jotadev27.luminamotion.domain.usecase.ApplyWallpaperUseCase
 import kotlinx.coroutines.CancellationException
@@ -69,6 +70,9 @@ class PreviewViewModel(
     fun onScaleToFitToggled() = _uiState.update { it.copy(scaleToFit = !it.scaleToFit) }
     fun onDoubleTapOptionToggled() = _uiState.update { it.copy(doubleTapToToggle = !it.doubleTapToToggle) }
 
+    fun onContentChecked(bounds: ContentBounds?) =
+        _uiState.update { it.copy(contentBounds = bounds, isContentChecked = true) }
+
     fun onPlaybackError() {
         _events.trySend(PreviewEvent.ShowMessage("This video can't be played on this device."))
     }
@@ -87,6 +91,7 @@ class PreviewViewModel(
                         scaleToFit = state.scaleToFit,
                         audioEnabled = state.isAudioOn,
                         doubleTapToToggle = state.doubleTapToToggle,
+                        contentBounds = state.contentBounds,
                     ),
                 )
                 _events.send(PreviewEvent.LaunchWallpaperChooser)

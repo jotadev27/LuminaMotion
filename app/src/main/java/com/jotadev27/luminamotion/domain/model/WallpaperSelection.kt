@@ -19,11 +19,13 @@ data class WallpaperSelection(
      * video can't be played, so the wallpaper never goes black.
      */
     val posterPath: String?,
-    /** true = stretch the whole video to the screen; false = crop to fill. */
+    /** true = stretch the whole picture to the screen; false = crop to fill. */
     val scaleToFit: Boolean,
     val audioEnabled: Boolean,
     /** Double-tapping the live wallpaper toggles play/pause. */
     val doubleTapToToggle: Boolean,
+    /** Where the picture is when the file has black bars baked in; else null. */
+    val contentBounds: ContentBounds?,
 ) {
     /** Identifies the video regardless of where it's read from (gallery or copy). */
     val contentKey: String get() = sourceUri ?: videoUri

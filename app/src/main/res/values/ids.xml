@@ -3,4 +3,5 @@
     <!-- View tags used by the preview's TextureView framing. -->
     <item name="video_aspect" type="id" />
     <item name="video_fit" type="id" />
+    <item name="video_bounds" type="id" />
 </resources>

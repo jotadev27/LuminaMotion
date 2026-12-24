@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.core.os.UserManagerCompat
 import com.jotadev27.luminamotion.data.local.WallpaperStorage
+import com.jotadev27.luminamotion.domain.model.ContentBounds
 import com.jotadev27.luminamotion.domain.model.StagedWallpaper
 import com.jotadev27.luminamotion.domain.model.WallpaperIds
 import com.jotadev27.luminamotion.domain.model.WallpaperSelection
@@ -86,6 +87,7 @@ class SelectedWallpaperRepositoryImpl(
             scaleToFit = prefs.getBoolean(slot + SCALE_TO_FIT, false),
             audioEnabled = prefs.getBoolean(slot + AUDIO_ENABLED, false),
             doubleTapToToggle = prefs.getBoolean(slot + DOUBLE_TAP, false),
+            contentBounds = ContentBounds.parse(prefs.getString(slot + CONTENT_BOUNDS, null)),
         )
     }
 
@@ -96,6 +98,7 @@ class SelectedWallpaperRepositoryImpl(
         putBoolean(slot + SCALE_TO_FIT, selection.scaleToFit)
         putBoolean(slot + AUDIO_ENABLED, selection.audioEnabled)
         putBoolean(slot + DOUBLE_TAP, selection.doubleTapToToggle)
+        putString(slot + CONTENT_BOUNDS, selection.contentBounds?.toString())
     }
 
     private companion object {
@@ -112,6 +115,7 @@ class SelectedWallpaperRepositoryImpl(
         const val SCALE_TO_FIT = "scale_to_fit"
         const val AUDIO_ENABLED = "audio_enabled"
         const val DOUBLE_TAP = "double_tap"
+        const val CONTENT_BOUNDS = "content_bounds"
         const val KEY_HOME_ID = "staged_home_id"
         const val KEY_LOCK_ID = "staged_lock_id"
         const val NO_ID = 0

@@ -1,7 +1,9 @@
 package com.jotadev27.luminamotion.core.ui
 
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
+import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.core.animateFloatAsState
@@ -18,11 +20,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jotadev27.luminamotion.R
 import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
+import com.jotadev27.luminamotion.core.media.BlackBars
+import com.jotadev27.luminamotion.domain.model.ContentBounds
 
 /** Enough to look at the system's screen and come back. */
 private const val KEEP_READY_MS = 60_000L
@@ -35,8 +40,9 @@ private const val KEEP_READY_MS = 60_000L
  *   asynchronously.
  * - No low-resolution placeholder: the video fades in quickly as soon as its
  *   first full-quality frame is on screen.
- * - Fill (crop) framing is a TextureView transform, applied before the first
- *   frame is visible, so it never jumps.
+ * - Framing is a TextureView transform, worked out before the first frame is
+ *   visible, so it never jumps. That includes leaving out black bars that are
+ *   part of the file, which are looked for in that same frame.
  * - On STOP it freezes, with the decoder ready for a while: coming back from
  *   the system's "Set wallpaper" screen continues at once and at the same
  *   frame. On RESUME it continues, unless the screen is closing ([active] =
@@ -48,6 +54,9 @@ fun VideoPlayer(
     player: BackgroundVideoPlayer,
     muted: Boolean,
     scaleToFit: Boolean,
+    contentBounds: ContentBounds?,
+    isContentChecked: Boolean,
+    onContentChecked: (ContentBounds?) -> Unit,
     /** false once the screen is closing: don't restart playback on return. */
     active: Boolean,
     onError: () -> Unit,
@@ -56,6 +65,8 @@ fun VideoPlayer(
     val currentActive by rememberUpdatedState(active)
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnError by rememberUpdatedState(onError)
+    val currentOnContentChecked by rememberUpdatedState(onContentChecked)
+    val currentNeedsCheck by rememberUpdatedState(scaleToFit && !isContentChecked)
     var hasFrame by remember { mutableStateOf(false) }
     var videoAspect by remember { mutableFloatStateOf(0f) }
     val alpha by animateFloatAsState(
@@ -98,7 +109,11 @@ fun VideoPlayer(
         modifier = modifier.graphicsLayer { this.alpha = alpha },
         factory = { ctx ->
             TextureView(ctx).also { view ->
-                view.surfaceTextureListener = SurfaceBridge(player) { hasFrame = true }
+                val barsProbe = BlackBarsProbe(view) { currentOnContentChecked(it) }
+                view.surfaceTextureListener = SurfaceBridge(player) {
+                    if (currentNeedsCheck) barsProbe.look()
+                    hasFrame = true
+                }
                 view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                     (v as TextureView).applyFraming()
                 }
@@ -107,9 +122,45 @@ fun VideoPlayer(
         update = { view ->
             view.setTag(R.id.video_aspect, videoAspect)
             view.setTag(R.id.video_fit, scaleToFit)
+            view.setTag(R.id.video_bounds, contentBounds)
             view.applyFraming()
         },
     )
+}
+
+/**
+ * Looks for black bars in the frames on screen: one look at a tiny copy of the
+ * first frame is normally enough. Videos that start in black get a few more.
+ */
+private class BlackBarsProbe(
+    private val view: TextureView,
+    private val onChecked: (ContentBounds?) -> Unit,
+) {
+    private var nextLookAt = 0L
+    private var looks = 0
+
+    fun look() {
+        val now = SystemClock.uptimeMillis()
+        if (now < nextLookAt) return
+        nextLookAt = now + LOOK_EVERY_MS
+        val frame = createBitmap(WIDTH, HEIGHT)
+        view.getBitmap(frame)
+        val pixels = IntArray(WIDTH * HEIGHT)
+        frame.getPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT)
+        frame.recycle()
+        when (val result = BlackBars.detect(pixels, WIDTH, HEIGHT)) {
+            is BlackBars.Result.Found -> onChecked(result.bounds)
+            BlackBars.Result.None -> onChecked(null)
+            BlackBars.Result.Unknown -> if (++looks >= MAX_LOOKS) onChecked(null)
+        }
+    }
+
+    private companion object {
+        const val WIDTH = 96
+        const val HEIGHT = 192
+        const val LOOK_EVERY_MS = 300L
+        const val MAX_LOOKS = 20
+    }
 }
 
 /** Hands the TextureView's surface to the player and takes it back safely. */
@@ -142,8 +193,8 @@ private class SurfaceBridge(
 }
 
 /**
- * "Scale to fit": the whole video stretched to the view (a TextureView's
- * default, so no transform). Otherwise: crop to fill, keeping proportions.
+ * "Scale to fit": the whole picture stretched to the view, without the black
+ * bars the file may have. Otherwise: crop to fill, keeping proportions.
  */
 private fun TextureView.applyFraming() {
     val w = width.toFloat()
@@ -151,7 +202,13 @@ private fun TextureView.applyFraming() {
     if (w <= 0f || h <= 0f) return
     val fit = getTag(R.id.video_fit) as? Boolean ?: false
     if (fit) {
-        setTransform(null)
+        val bounds = getTag(R.id.video_bounds) as? ContentBounds
+        setTransform(
+            bounds?.let {
+                val picture = RectF(it.left * w, it.top * h, it.right * w, it.bottom * h)
+                Matrix().apply { setRectToRect(picture, RectF(0f, 0f, w, h), Matrix.ScaleToFit.FILL) }
+            },
+        )
         return
     }
     val aspect = getTag(R.id.video_aspect) as? Float ?: 0f

@@ -196,7 +196,7 @@ class VideoWallpaperService : WallpaperService() {
             val previous = selection
             selection = newSelection
             setTouchEventsEnabled(newSelection?.doubleTapToToggle == true)
-            renderer?.setFit(newSelection?.scaleToFit == true)
+            renderer?.setFraming(newSelection?.scaleToFit == true, newSelection?.contentBounds)
 
             // The private copy replacing the gallery URI is the same video:
             // keep playing (the next decoder simply reads the copy).
@@ -237,7 +237,7 @@ class VideoWallpaperService : WallpaperService() {
             super.onSurfaceCreated(holder)
             renderer?.release()
             renderer = WallpaperRenderer(holder.surface).also {
-                it.setFit(selection?.scaleToFit == true)
+                it.setFraming(selection?.scaleToFit == true, selection?.contentBounds)
                 it.setPoster(poster)
                 if (videoWidth > 0) it.setVideoSize(videoWidth, videoHeight)
                 player.setSurface(it.videoSurface)
