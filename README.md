@@ -43,13 +43,18 @@ analytics. Your videos are only read on the device.
 - **Full-screen preview** — the video plays right away; choose:
   - **Enable audio**
   - **Scale to fit** (on by default) — stretch the whole video to the screen:
-    nothing is cut and there are no black bars
+    nothing is cut and there are no black bars, not even in horizontal clips
+    that were saved as vertical videos with the bars included
   - **Double-tap to pause/resume** — directly on the home screen
 - **Set it in one tap** — *Set as wallpaper* opens the system screen right away,
-  and once it's applied you're back in your video list.
-- **It keeps playing** — opening an app or pressing the power button doesn't
-  pause or restart the video: it continues from the same spot. It only pauses
-  when you double-tap (if that option is on).
+  and once it's applied you're back in your video list. Change your mind and
+  press back, and your current wallpaper stays as it was.
+- **Home, lock screen or both** — on Android 14 and later each screen can have
+  its own video.
+- **It keeps playing** — going back to the home screen continues at once, with no
+  frozen moment. It only pauses when you double-tap (if that option is on).
+- **Sound that knows its place** — if you enable it, it plays on your home screen
+  and goes quiet while an app is open.
 - **Never a black screen** — like Wallpaper Engine, the video's first frame is
   kept as a still image and shown until the video is ready, e.g. right after a
   reboot.
@@ -67,7 +72,7 @@ A live wallpaper runs all day, so it is built to do as little work as possible:
 
 | What | How |
 | --- | --- |
-| Video hidden (screen off, an app on top) | Nothing is decoded: playback stops at once and the decoder is released after 10 s. The last frame stays and the video continues from there. |
+| Video hidden (screen off, an app on top) | Nothing is decoded (0% CPU). The idle decoder stays ready for an instant return, and is released when the screen turns off or memory runs low. |
 | Sound off | The audio track is not decoded at all, not just muted. |
 | Buffers | Small playback buffers — the file is local, there is nothing to prefetch. |
 | Touch input | Requested from the launcher only when double-tap is enabled. |
@@ -116,9 +121,9 @@ supported device: Android 8.0 (API 26).
 ```
 
 > [!TIP]
-> To judge performance on a phone, pick the **`benchmark`** variant in Android
-> Studio (*Build Variants*) and run it. It is optimized like a release build but
-> installs straight from the IDE. Debug builds of Jetpack Compose are several
+> To judge performance on a phone, run the **`benchmark`** variant, the default
+> one in Android Studio (*Build Variants*). It is optimized like a release build
+> but installs straight from the IDE. Debug builds of Jetpack Compose are several
 > times slower, especially on low-end phones.
 
 > [!NOTE]

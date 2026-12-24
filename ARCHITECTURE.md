@@ -21,16 +21,16 @@ dependencies that always point inward (UI → domain ← data).
 
 ```
 com.jotadev27.luminamotion
-├── LuminaApp.kt            Application + DI root + ImageLoader (video decoder)
+├── LuminaApp.kt            Application + DI root + ImageLoader
 ├── MainActivity.kt         Hosts the NavGraph inside the theme
 ├── di/                     AppContainer (manual DI, ready to migrate to Hilt)
 ├── core/
 │   ├── theme/              Design system: Color, Type (Inter), Dimens, Theme
-│   ├── ui/                 VideoPlayer (ExoPlayer)
-│   ├── media/              VideoThumbnail (Coil fetcher over MediaStore thumbnails)
-│   └── wallpaper/          VideoWallpaperService (ExoPlayer) + LiveWallpaperLauncher
+│   ├── ui/                 VideoPlayer, Haptics, SystemBarBackgrounds
+│   ├── media/              BackgroundVideoPlayer (ExoPlayer), BlackBars, VideoThumbnail
+│   └── wallpaper/          VideoWallpaperService, WallpaperRenderer, LiveWallpaperLauncher
 ├── domain/                 Pure Kotlin, NO Android dependencies
-│   ├── model/              DeviceVideo
+│   ├── model/              DeviceVideo, WallpaperSelection / State, ContentBounds
 │   ├── repository/         VideoRepository, SelectedWallpaperRepository (the "seam")
 │   └── usecase/            GetDeviceVideosUseCase, ApplyWallpaperUseCase
 ├── data/
@@ -50,18 +50,25 @@ com.jotadev27.luminamotion
   a pure `*Screen` that only receives `UiState` + lambdas.
 - **The domain knows nothing about Android.** Replacing MediaStore with another
   source only affects `data/` (the `VideoRepository` interface does not change).
-- **Responsive:** phones use a 3-column grid, wide screens `GridCells.Adaptive(150.dp)`; the preview
-  moves its settings into a side panel on tablets/landscape (
-  tablet/landscape → more).
+- **Responsive:** phones use a 3-column grid, wide screens
+  `GridCells.Adaptive(150.dp)` (4 on a portrait tablet); the preview moves its
+  settings into a side panel in landscape.
 
 ## Videos and live wallpaper
 
 - **Video list:** kept in memory and re-queried only when a MediaStore
   `ContentObserver` reports a change, so returning to Home does no work.
 - **Thumbnails:** a Coil fetcher asks MediaStore for the system's cached
-  thumbnail (`loadThumbnail`) at the tile's real size, memory-cached by URI —
-  no frame decoding while scrolling. One load at a time on low-RAM or 4-core
-  phones, two otherwise.
+  thumbnail (`loadThumbnail`), memory-cached by URI as hardware bitmaps, so
+  nothing is decoded or uploaded to the GPU in the middle of a scroll. One load
+  at a time on low-RAM or 4-core phones, two otherwise. While the user isn't
+  scrolling, `preloadThumbnails` loads the rest of the list until the cache is
+  full, so a fast fling finds them ready.
+- **Cheap tiles:** the grid's cost is GPU work, not Compose. Each tile is a single
+  rounded rectangle filled with the thumbnail (no background + image + rounded
+  clip), only a pressed tile is clipped, and the window background is the only
+  full-screen layer. Upcoming rows are composed ahead (`LazyLayoutCacheWindow`).
+  This halved frame times; measure with `dumpsys gfxinfo` before changing it.
 - **Main thread stays free:** every ExoPlayer (preview and wallpaper) lives on
   its own thread inside `BackgroundVideoPlayer`. ExoPlayer blocks its calling
   thread while building, detaching a surface and releasing the decoder; doing
@@ -78,29 +85,60 @@ com.jotadev27.luminamotion
   the whole video to the screen. The video stays hidden until its first frame
   and its proportions are known, so framing never jumps. Screens switch
   without animation. Coil is tuned for low-end phones: one or two thumbnail
-  loads at a time, a small memory cache, no disk cache, no cross-fade.
+  loads at a time, no disk cache, no cross-fade.
+- **Coming back from the system's screen** continues at once and at the same
+  frame: the preview only pauses, keeping its decoder for a minute. If the
+  decoder had to be freed, playback continues at the exact spot, or at the next
+  keyframe when that one is close or the exact spot takes too much decoding
+  (many clips have a single keyframe, at the start). The system's screen itself
+  also starts where the preview was, not at the beginning. `MainActivity`
+  handles `assetsPaths`, so the system recoloring itself after a wallpaper is
+  applied doesn't restart the screen.
+- **Loops without a pause:** clips from TikTok and similar apps have the start of
+  their audio trimmed, and ExoPlayer restarts both decoders at every loop to cut
+  it precisely. `SeamlessLoopExtractorsFactory` leaves that audio out instead.
+- **Black bars in the file:** horizontal clips are often saved as vertical videos
+  with the bars included. `BlackBars` looks for them in a tiny copy of the first
+  frame shown (before it becomes visible) and "scale to fit" leaves them out, in
+  the preview and in the wallpaper. It is strict on purpose: bars must come in
+  equal pairs with a straight edge, so videos with a black background are left
+  alone, and frames from the whole video are checked again while it's copied.
+- **Decoder trouble is temporary:** `BackgroundVideoPlayer` retries when a decoder
+  can't be opened, dies, is taken back by the system or never shows a frame, and
+  falls back to the next decoder that can play the video. On Android 11 and
+  older it also feeds the decoder from its own thread, which heavy HEVC needs.
+  Paused players of the app give up their idle decoder if another one needs it.
 - **Splash:** shows the branded presentation ("DESIGN BY jotadev27") and, during
   it, prefetches the video list and the first thumbnails so Home opens filled.
-- **Apply:** `ApplyWallpaperUseCase` first saves a selection that plays the
-  gallery video and opens the system "Set wallpaper" screen at once. Then, in
-  an app-wide scope, `WallpaperAssetRepositoryImpl` copies the video into
+- **Apply:** there is an *applied* wallpaper and a *staged* one.
+  `ApplyWallpaperUseCase.stage` saves the choice for the system's preview only
+  and its "Set wallpaper" screen opens at once; backing out discards it and the
+  current wallpaper was never touched. Whether it was applied is known from the
+  screen's result or from the system's wallpaper ids, which change every time one
+  is set (some brands never report back, so the wallpaper itself checks too).
+  Then, in an app-wide scope, `WallpaperAssetRepositoryImpl` copies the video into
   **device-protected private storage** and saves a **poster JPEG of the first
-  frame**; the selection switches to them and old files are deleted. The
-  wallpaper recognises the same video (`sourceUri`) and keeps playing. The
-  copy starts 4 s later on a single low-priority thread, so it doesn't compete
-  with the new wallpaper starting up. The system screen is opened *for a
-  result*: when the wallpaper was applied the app returns to the list without
-  reloading the preview's video. The wallpaper survives reboots and the original being
-  deleted; only uninstalling or "Clear storage" removes it.
+  frame**. The wallpaper recognises the same video (`sourceUri`) and keeps
+  playing. The copy starts 4 s later on a single low-priority thread, so it
+  doesn't compete with the new wallpaper starting up, and is resumed if it was
+  interrupted. The wallpaper survives reboots and the original being deleted;
+  only uninstalling or "Clear storage" removes it.
+- **Home, lock or both** is chosen on the system's screen. Lock screen only is
+  offered from Android 14; before that Android has no such option for live
+  wallpapers. `WallpaperState` keeps one video per screen, and works out which
+  one changed from the system's ids. The system's preview always shows the video
+  it was opened with, even if the choice is discarded while it closes.
 - **VideoWallpaperService** (`directBootAware`): a single `WallpaperRenderer`
   (its own GL thread and EGL context) owns the wallpaper surface for its whole
   life. ExoPlayer decodes into the renderer's `SurfaceTexture`; video frames and
   the poster are drawn as textures with the same crop/stretch math, so the surface
   never changes producer (no black/white flashes) and framing doesn't depend on
   OEM MediaCodec scaling. Playback only pauses on the user's double tap.
-  The decoder exists only while visible: hidden → pause, release after 10 s and
-  remember the position; the last frame stays in the texture, and when visible
-  again a new player continues from that position. The first-frame poster is
+  Under another app it stops on a frame (and goes silent) but keeps its idle
+  decoder, so going back home is instant. The decoder is freed 15 s after the
+  screen turns off, after 30 minutes hidden or when memory is critical, and made
+  ready again when the screen turns on; the last frame stays in the texture
+  meanwhile. The first-frame poster is
   shown only until the first video frame (boot, new video, errors). Audio track
   disabled when muted, small buffers, touch events only when double-tap is
   enabled. The renderer reuses one vertex buffer and cached GL locations, so
@@ -136,6 +174,4 @@ under `/Volumes/`. `._*` is git-ignored; `dot_clean -m .` removes stray ones.
 
 - **DI:** migrate `AppContainer` to Hilt (the ViewModels do not change, only
   their factory).
-- **Screen selection:** let the user choose between home / lock screen (the OS
-  intent already allows it after applying).
 - **Tests:** use cases and ViewModels are JVM-testable (no Android).
