@@ -5,12 +5,17 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.core.os.UserManagerCompat
 import com.jotadev27.luminamotion.data.local.WallpaperStorage
+import com.jotadev27.luminamotion.domain.model.StagedWallpaper
+import com.jotadev27.luminamotion.domain.model.WallpaperIds
 import com.jotadev27.luminamotion.domain.model.WallpaperSelection
+import com.jotadev27.luminamotion.domain.model.WallpaperState
 import com.jotadev27.luminamotion.domain.repository.SelectedWallpaperRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 
 /**
@@ -32,52 +37,83 @@ class SelectedWallpaperRepositoryImpl(
         storage.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    override fun getSelection(): WallpaperSelection? {
-        val uri = prefs.getString(KEY_VIDEO_URI, null) ?: return null
-        return WallpaperSelection(
-            videoUri = uri,
-            sourceUri = prefs.getString(KEY_SOURCE_URI, null),
-            posterPath = prefs.getString(KEY_POSTER_PATH, null),
-            posterPositionMs = prefs.getLong(KEY_POSTER_POSITION, 0L),
-            scaleToFit = prefs.getBoolean(KEY_SCALE_TO_FIT, false),
-            audioEnabled = prefs.getBoolean(KEY_AUDIO_ENABLED, false),
-            doubleTapToToggle = prefs.getBoolean(KEY_DOUBLE_TAP, false),
-        )
-    }
+    override fun getState() = WallpaperState(
+        home = read(HOME),
+        lock = read(LOCK),
+        staged = read(STAGED)?.let {
+            val lockId = prefs.getInt(KEY_LOCK_ID, NO_ID).takeIf { id -> id != NO_ID }
+            StagedWallpaper(it, WallpaperIds(prefs.getInt(KEY_HOME_ID, NO_ID), lockId))
+        },
+    )
 
-    override fun observeSelection(): Flow<WallpaperSelection?> = callbackFlow {
-        trySend(getSelection())
+    override fun observeState(): Flow<WallpaperState> = callbackFlow {
+        trySend(getState())
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            trySend(getSelection())
+            trySend(getState())
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate().distinctUntilChanged()
+
+    override suspend fun stage(staged: StagedWallpaper) = save {
+        write(STAGED, staged.selection)
+        putInt(KEY_HOME_ID, staged.idsBefore.home)
+        putInt(KEY_LOCK_ID, staged.idsBefore.lock ?: NO_ID)
     }
 
-    override suspend fun setSelection(selection: WallpaperSelection) {
-        withContext(Dispatchers.IO) {
-            // commit = true: the file must be on disk before the chooser opens,
-            // otherwise a reboot right after applying could lose the selection.
-            prefs.edit(commit = true) {
-                putString(KEY_VIDEO_URI, selection.videoUri)
-                putString(KEY_SOURCE_URI, selection.sourceUri)
-                putString(KEY_POSTER_PATH, selection.posterPath)
-                putLong(KEY_POSTER_POSITION, selection.posterPositionMs)
-                putBoolean(KEY_SCALE_TO_FIT, selection.scaleToFit)
-                putBoolean(KEY_AUDIO_ENABLED, selection.audioEnabled)
-                putBoolean(KEY_DOUBLE_TAP, selection.doubleTapToToggle)
-            }
-        }
+    override suspend fun setApplied(
+        home: WallpaperSelection?,
+        lock: WallpaperSelection?,
+        clearStaged: Boolean,
+    ) = save {
+        if (home != null) write(HOME, home) else remove(HOME + VIDEO_URI)
+        if (lock != null) write(LOCK, lock) else remove(LOCK + VIDEO_URI)
+        if (clearStaged) remove(STAGED + VIDEO_URI)
+    }
+
+    override suspend fun discardStaged() = save { remove(STAGED + VIDEO_URI) }
+
+    /** commit, not apply: a reboot right after must not lose the choice. */
+    private suspend fun save(block: SharedPreferences.Editor.() -> Unit) =
+        withContext(Dispatchers.IO) { prefs.edit(commit = true) { block() } }
+
+    private fun read(slot: String): WallpaperSelection? {
+        val uri = prefs.getString(slot + VIDEO_URI, null) ?: return null
+        return WallpaperSelection(
+            videoUri = uri,
+            sourceUri = prefs.getString(slot + SOURCE_URI, null),
+            posterPath = prefs.getString(slot + POSTER_PATH, null),
+            scaleToFit = prefs.getBoolean(slot + SCALE_TO_FIT, false),
+            audioEnabled = prefs.getBoolean(slot + AUDIO_ENABLED, false),
+            doubleTapToToggle = prefs.getBoolean(slot + DOUBLE_TAP, false),
+        )
+    }
+
+    private fun SharedPreferences.Editor.write(slot: String, selection: WallpaperSelection) {
+        putString(slot + VIDEO_URI, selection.videoUri)
+        putString(slot + SOURCE_URI, selection.sourceUri)
+        putString(slot + POSTER_PATH, selection.posterPath)
+        putBoolean(slot + SCALE_TO_FIT, selection.scaleToFit)
+        putBoolean(slot + AUDIO_ENABLED, selection.audioEnabled)
+        putBoolean(slot + DOUBLE_TAP, selection.doubleTapToToggle)
     }
 
     private companion object {
         const val PREFS_NAME = "lumina_wallpaper"
-        const val KEY_VIDEO_URI = "selected_video_uri"
-        const val KEY_SOURCE_URI = "selected_source_uri"
-        const val KEY_POSTER_PATH = "selected_poster_path"
-        const val KEY_POSTER_POSITION = "selected_poster_position"
-        const val KEY_SCALE_TO_FIT = "selected_scale_to_fit"
-        const val KEY_AUDIO_ENABLED = "selected_audio_enabled"
-        const val KEY_DOUBLE_TAP = "selected_double_tap"
+
+        /** Key prefix of the home screen's wallpaper (same keys as older versions). */
+        const val HOME = "selected_"
+        const val LOCK = "lock_"
+        const val STAGED = "staged_"
+
+        const val VIDEO_URI = "video_uri"
+        const val SOURCE_URI = "source_uri"
+        const val POSTER_PATH = "poster_path"
+        const val SCALE_TO_FIT = "scale_to_fit"
+        const val AUDIO_ENABLED = "audio_enabled"
+        const val DOUBLE_TAP = "double_tap"
+        const val KEY_HOME_ID = "staged_home_id"
+        const val KEY_LOCK_ID = "staged_lock_id"
+        const val NO_ID = 0
     }
 }

@@ -6,12 +6,11 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.core.graphics.scale
 import com.jotadev27.luminamotion.data.local.WallpaperStorage
-import com.jotadev27.luminamotion.domain.model.WallpaperRequest
 import com.jotadev27.luminamotion.domain.model.WallpaperSelection
 import com.jotadev27.luminamotion.domain.repository.WallpaperAssetRepository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -44,26 +43,21 @@ class WallpaperAssetRepositoryImpl(
         Thread(task, "LuminaWallpaperCopy").apply { priority = Thread.MIN_PRIORITY }
     }.asCoroutineDispatcher()
 
-    override suspend fun prepare(request: WallpaperRequest): WallpaperSelection =
+    override suspend fun prepare(selection: WallpaperSelection): WallpaperSelection =
         withContext(background) {
-            val source = Uri.parse(request.sourceUri)
             val dir = WallpaperStorage.directory(appContext)
             val stamp = System.currentTimeMillis()
             val video = File(dir, "video_$stamp.mp4")
             val poster = File(dir, "poster_$stamp.jpg")
 
             try {
-                copy(source, video)
+                copy(Uri.parse(selection.videoUri), video)
                 ensureActive()
                 val posterOk = writeFirstFramePoster(video, poster)
-                WallpaperSelection(
+                ensureActive()
+                selection.copy(
                     videoUri = Uri.fromFile(video).toString(),
-                    sourceUri = request.sourceUri,
                     posterPath = poster.absolutePath.takeIf { posterOk },
-                    posterPositionMs = 0L,
-                    scaleToFit = request.scaleToFit,
-                    audioEnabled = request.audioEnabled,
-                    doubleTapToToggle = request.doubleTapToToggle,
                 )
             } catch (t: Throwable) {
                 video.delete()
@@ -72,8 +66,8 @@ class WallpaperAssetRepositoryImpl(
             }
         }
 
-    override suspend fun deleteUnused(keep: WallpaperSelection) = withContext(Dispatchers.IO) {
-        val keepPaths = setOfNotNull(Uri.parse(keep.videoUri).path, keep.posterPath)
+    override suspend fun deleteUnused(keep: List<WallpaperSelection>) = withContext(Dispatchers.IO) {
+        val keepPaths = keep.flatMap { listOfNotNull(Uri.parse(it.videoUri).path, it.posterPath) }.toSet()
         WallpaperStorage.directory(appContext).listFiles()
             ?.filter { it.absolutePath !in keepPaths }
             ?.forEach { it.delete() }
@@ -99,29 +93,35 @@ class WallpaperAssetRepositoryImpl(
 
     /** The first frame is a keyframe, so CLOSEST_SYNC at 0 is exact and fast. */
     private fun writeFirstFramePoster(video: File, output: File): Boolean = runCatching {
+        withRetriever(video) { retriever ->
+            val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return@withRetriever false
+            val longSide = max(frame.width, frame.height)
+            val scaled = if (longSide > MAX_POSTER_SIDE) {
+                val s = MAX_POSTER_SIDE.toFloat() / longSide
+                frame.scale((frame.width * s).roundToInt(), (frame.height * s).roundToInt())
+            } else {
+                frame
+            }
+            FileOutputStream(output).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                out.fd.sync()
+            }
+            if (scaled !== frame) scaled.recycle()
+            frame.recycle()
+            true
+        }
+    }.getOrDefault(false)
+
+    private inline fun <T> withRetriever(video: File, block: (MediaMetadataRetriever) -> T): T {
         val retriever = MediaMetadataRetriever()
-        val frame: Bitmap = try {
+        try {
             retriever.setDataSource(video.absolutePath)
-            retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: return@runCatching false
+            return block(retriever)
         } finally {
             retriever.release()
         }
-        val longSide = max(frame.width, frame.height)
-        val scaled = if (longSide > MAX_POSTER_SIDE) {
-            val s = MAX_POSTER_SIDE.toFloat() / longSide
-            frame.scale((frame.width * s).roundToInt(), (frame.height * s).roundToInt())
-        } else {
-            frame
-        }
-        FileOutputStream(output).use { out ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
-            out.fd.sync()
-        }
-        if (scaled !== frame) scaled.recycle()
-        frame.recycle()
-        true
-    }.getOrDefault(false)
+    }
 
     private companion object {
         const val MAX_POSTER_SIDE = 2560

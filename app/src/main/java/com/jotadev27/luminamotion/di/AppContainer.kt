@@ -1,6 +1,7 @@
 package com.jotadev27.luminamotion.di
 
 import android.content.Context
+import com.jotadev27.luminamotion.core.wallpaper.SystemWallpaperImpl
 import com.jotadev27.luminamotion.data.local.DeviceVideoDataSource
 import com.jotadev27.luminamotion.data.repository.SelectedWallpaperRepositoryImpl
 import com.jotadev27.luminamotion.data.repository.VideoRepositoryImpl
@@ -26,6 +27,9 @@ interface AppContainer {
 
     /** Read by the wallpaper service and the home screen. */
     val selectedWallpaperRepository: SelectedWallpaperRepository
+
+    /** Work that must finish even after the screen that started it is gone. */
+    val appScope: CoroutineScope
 }
 
 class DefaultAppContainer(
@@ -43,10 +47,15 @@ class DefaultAppContainer(
     }
 
     override val getDeviceVideos by lazy { GetDeviceVideosUseCase(videoRepository) }
-    /** Work that must finish even after the screen that started it is gone. */
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val applyWallpaper by lazy {
-        ApplyWallpaperUseCase(assetRepository, selectedWallpaperRepository, appScope)
+        ApplyWallpaperUseCase(
+            assets = assetRepository,
+            repository = selectedWallpaperRepository,
+            system = SystemWallpaperImpl(context),
+            appScope = appScope,
+        )
     }
 }

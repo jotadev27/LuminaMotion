@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -24,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -38,9 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,16 +74,14 @@ fun WallpaperPreviewRoute(
     val chooser = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val applied = result.resultCode == Activity.RESULT_OK ||
-            LiveWallpaperLauncher.isActive(context)
-        viewModel.onChooserClosed(applied)
-        if (applied) onApplied()
+        if (viewModel.onChooserClosed(result.resultCode == Activity.RESULT_OK)) onApplied()
     }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                PreviewEvent.LaunchWallpaperChooser -> LiveWallpaperLauncher.open(context, chooser)
+                PreviewEvent.LaunchWallpaperChooser ->
+                    if (!LiveWallpaperLauncher.open(context, chooser)) viewModel.onChooserUnavailable()
                 is PreviewEvent.ShowMessage -> snackbar.showSnackbar(event.text)
             }
         }
@@ -244,14 +238,12 @@ private fun VideoStage(
 
 @Composable
 private fun ColumnScope.Options(uiState: PreviewUiState, actions: PreviewActions) {
-    val enabled = !uiState.isApplying
-    OptionRow("Enable audio", uiState.isAudioOn, enabled, actions.onAudioToggled)
-    OptionRow("Scale to fit", uiState.scaleToFit, enabled, actions.onScaleToFitToggled)
-    OptionRow("Double-tap to pause/resume", uiState.doubleTapToToggle, enabled, actions.onDoubleTapOptionToggled)
+    OptionRow("Enable audio", uiState.isAudioOn, actions.onAudioToggled)
+    OptionRow("Scale to fit", uiState.scaleToFit, actions.onScaleToFitToggled)
+    OptionRow("Double-tap to pause/resume", uiState.doubleTapToToggle, actions.onDoubleTapOptionToggled)
     Spacer(Modifier.height(Dimens.Space4))
     Button(
         onClick = actions.onSetWallpaper,
-        enabled = enabled,
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp),
@@ -259,20 +251,9 @@ private fun ColumnScope.Options(uiState: PreviewUiState, actions: PreviewActions
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.primary,
-            disabledContentColor = MaterialTheme.colorScheme.onPrimary,
         ),
     ) {
-        if (uiState.isApplying) {
-            // Copying the video usually takes a fraction of a second.
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary,
-            )
-        } else {
-            Text("Set as wallpaper", style = MaterialTheme.typography.labelLarge)
-        }
+        Text("Set as wallpaper", style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -280,7 +261,6 @@ private fun ColumnScope.Options(uiState: PreviewUiState, actions: PreviewActions
 private fun OptionRow(
     title: String,
     checked: Boolean,
-    enabled: Boolean,
     onToggle: () -> Unit,
 ) {
     Row(
@@ -299,7 +279,6 @@ private fun OptionRow(
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
-            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedTrackColor = MaterialTheme.colorScheme.primary,
                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,

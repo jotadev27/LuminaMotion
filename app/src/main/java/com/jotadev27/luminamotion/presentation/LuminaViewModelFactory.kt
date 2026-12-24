@@ -41,6 +41,7 @@ object LuminaViewModelFactory {
                 videoId = id,
                 videoTitle = title,
                 applyWallpaper = container.applyWallpaper,
+                appScope = container.appScope,
                 playerFactory = {
                     BackgroundVideoPlayer(
                         this[APPLICATION_KEY] as LuminaApp,

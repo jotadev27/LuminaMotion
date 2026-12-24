@@ -1,11 +1,12 @@
 package com.jotadev27.luminamotion.presentation.preview
 
 import androidx.lifecycle.ViewModel
-import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 import androidx.lifecycle.viewModelScope
-import com.jotadev27.luminamotion.domain.model.WallpaperRequest
+import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
+import com.jotadev27.luminamotion.domain.model.WallpaperSelection
 import com.jotadev27.luminamotion.domain.usecase.ApplyWallpaperUseCase
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -23,15 +24,18 @@ sealed interface PreviewEvent {
 }
 
 /**
- * Drives the video preview. "Set as wallpaper" saves the choice and opens the
- * system "Set wallpaper" screen straight away; the private copy and poster are
- * written in the background (see ApplyWallpaperUseCase).
+ * Drives the video preview. "Set as wallpaper" opens the system's "Set
+ * wallpaper" screen straight away with this video on trial; nothing on the
+ * user's home screen changes until they apply it there (see
+ * ApplyWallpaperUseCase).
  */
 class PreviewViewModel(
     videoUri: String,
     videoId: Long,
     videoTitle: String,
     private val applyWallpaper: ApplyWallpaperUseCase,
+    /** Outlives this screen, to finish what was started here. */
+    private val appScope: CoroutineScope,
     playerFactory: () -> BackgroundVideoPlayer,
 ) : ViewModel() {
 
@@ -58,19 +62,12 @@ class PreviewViewModel(
     val events: Flow<PreviewEvent> = _events.receiveAsFlow()
 
     private var applyJob: Job? = null
+    /** The system screen is open (or opening): ignore further taps. */
+    private var chooserOpen = false
 
     fun onAudioToggled() = _uiState.update { it.copy(isAudioOn = !it.isAudioOn) }
     fun onScaleToFitToggled() = _uiState.update { it.copy(scaleToFit = !it.scaleToFit) }
     fun onDoubleTapOptionToggled() = _uiState.update { it.copy(doubleTapToToggle = !it.doubleTapToToggle) }
-
-    /**
-     * Back from the system wallpaper screen. When it was applied, the preview
-     * is finished: mark it so it doesn't reload its video (the new wallpaper
-     * is starting at that moment) and let the screen close.
-     */
-    fun onChooserClosed(applied: Boolean) {
-        if (applied) _uiState.update { it.copy(isDone = true) }
-    }
 
     fun onPlaybackError() {
         _events.trySend(PreviewEvent.ShowMessage("This video can't be played on this device."))
@@ -78,13 +75,15 @@ class PreviewViewModel(
 
     fun onSetWallpaper() {
         val state = _uiState.value
-        if (state.videoUri.isEmpty() || applyJob?.isActive == true) return
-        _uiState.update { it.copy(isApplying = true) }
+        if (chooserOpen || applyJob?.isActive == true) return
+        chooserOpen = true
         applyJob = viewModelScope.launch {
             try {
-                applyWallpaper(
-                    WallpaperRequest(
+                applyWallpaper.stage(
+                    WallpaperSelection(
+                        videoUri = state.videoUri,
                         sourceUri = state.videoUri,
+                        posterPath = null,
                         scaleToFit = state.scaleToFit,
                         audioEnabled = state.isAudioOn,
                         doubleTapToToggle = state.doubleTapToToggle,
@@ -94,14 +93,32 @@ class PreviewViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                _events.send(PreviewEvent.ShowMessage("Couldn't set this video. Try another one."))
-            } finally {
-                _uiState.update { it.copy(isApplying = false) }
+                onChooserUnavailable()
             }
         }
     }
 
+    fun onChooserUnavailable() {
+        chooserOpen = false
+        _events.trySend(PreviewEvent.ShowMessage("Couldn't set this video. Try another one."))
+    }
+
+    /**
+     * Back from the system wallpaper screen. Returns whether the wallpaper was
+     * applied, in which case this screen is finished. If the user just pressed
+     * back, everything stays as it was and the preview goes on playing.
+     */
+    fun onChooserClosed(confirmedBySystem: Boolean): Boolean {
+        chooserOpen = false
+        val applied = applyWallpaper.wasApplied(confirmedBySystem)
+        if (applied) _uiState.update { it.copy(isDone = true) }
+        appScope.launch { if (applied) applyWallpaper.confirm() else applyWallpaper.discard() }
+        return applied
+    }
+
     override fun onCleared() {
         player.release()
+        // Left while the system screen never reported back.
+        if (chooserOpen) onChooserClosed(confirmedBySystem = false)
     }
 }

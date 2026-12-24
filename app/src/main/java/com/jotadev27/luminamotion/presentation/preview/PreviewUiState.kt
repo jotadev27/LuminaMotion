@@ -12,8 +12,6 @@ data class PreviewUiState(
     /** On by default: stretching the whole video is the lightest framing. */
     val scaleToFit: Boolean = true,
     val doubleTapToToggle: Boolean = false,
-    /** True while the choice is saved (a few milliseconds). */
-    val isApplying: Boolean = false,
     /** The wallpaper was applied: the screen is closing, don't restart playback. */
     val isDone: Boolean = false,
 )

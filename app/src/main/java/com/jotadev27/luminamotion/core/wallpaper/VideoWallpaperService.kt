@@ -1,11 +1,13 @@
 package com.jotadev27.luminamotion.core.wallpaper
 
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.view.GestureDetector
@@ -15,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.jotadev27.luminamotion.LuminaApp
 import com.jotadev27.luminamotion.core.media.BackgroundVideoPlayer
 import com.jotadev27.luminamotion.domain.model.WallpaperSelection
+import com.jotadev27.luminamotion.domain.model.WallpaperState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +26,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -147,11 +152,44 @@ class VideoWallpaperService : WallpaperService() {
                     }
                 }
             }
-            container.selectedWallpaperRepository
-                .observeSelection()
+            val states = container.selectedWallpaperRepository.observeState()
+            // The system's preview keeps the video it was opened with. When the
+            // user backs out that choice is discarded while the preview is still
+            // closing, and it would flash the current wallpaper's video.
+            (if (isPreview) states.take(1) else states)
+                .map(::selectionFor)
                 .distinctUntilChanged()
                 .onEach(::onSelectionChanged)
                 .launchIn(scope)
+            if (!isPreview) container.applyWallpaper.settle()
+        }
+
+        /**
+         * The system's preview shows what the user is trying out; the real
+         * wallpaper keeps its video until that is actually applied.
+         */
+        private fun selectionFor(state: WallpaperState): WallpaperSelection? {
+            val staged = state.staged?.selection
+            if (isPreview) return staged ?: state.home
+            val current = container.applyWallpaper.upToDate(state)
+            return if (isLockScreenOnly()) {
+                current.lock ?: current.home ?: staged
+            } else {
+                current.home ?: current.lock ?: staged
+            }
+        }
+
+        /** From Android 14 the lock screen can have its own wallpaper. */
+        private fun isLockScreenOnly(): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                wallpaperFlags == WallpaperManager.FLAG_LOCK
+
+        /** E.g. a video for both screens stays only on one of them. */
+        override fun onWallpaperFlagsChanged(which: Int) {
+            super.onWallpaperFlagsChanged(which)
+            if (isPreview) return
+            val newSelection = selectionFor(container.selectedWallpaperRepository.getState())
+            if (newSelection != selection) onSelectionChanged(newSelection)
         }
 
         private fun onSelectionChanged(newSelection: WallpaperSelection?) {
@@ -222,6 +260,7 @@ class VideoWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             visibleNow = visible
+            if (visible && !isPreview) container.applyWallpaper.settle()
             update()
         }
 

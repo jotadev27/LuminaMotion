@@ -14,14 +14,16 @@ import androidx.activity.result.ActivityResultLauncher
  * that don't honor the direct intent.
  *
  * It is started *for a result* (not as a separate task) so the app knows when
- * the user comes back and whether the wallpaper was applied.
+ * the user comes back. Where to apply it (home, lock or both) is chosen on that
+ * screen: which options exist depends on the Android version and the brand.
  *
  * The video to render is read by the service from the repository, so callers
- * must persist the selection *before* opening it.
+ * must stage the selection *before* opening it.
  */
 object LiveWallpaperLauncher {
 
-    fun open(context: Context, launcher: ActivityResultLauncher<Intent>) {
+    /** False if this device has none of the possible screens. */
+    fun open(context: Context, launcher: ActivityResultLauncher<Intent>): Boolean {
         val direct = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
             WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
             ComponentName(context, VideoWallpaperService::class.java),
@@ -34,16 +36,11 @@ object LiveWallpaperLauncher {
         for (intent in candidates) {
             try {
                 launcher.launch(intent)
-                return
+                return true
             } catch (_: ActivityNotFoundException) {
                 // Try the next one.
             }
         }
+        return false
     }
-
-    /** True when Lumina is the current live wallpaper. */
-    fun isActive(context: Context): Boolean = runCatching {
-        WallpaperManager.getInstance(context).wallpaperInfo?.component ==
-            ComponentName(context, VideoWallpaperService::class.java)
-    }.getOrDefault(false)
 }
