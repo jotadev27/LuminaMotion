@@ -11,7 +11,10 @@ data class DeviceVideo(
     val uri: String,
     val durationSeconds: Int,
 ) {
-    /** "0:30" style label for the duration badge. */
-    val durationLabel: String
-        get() = "%d:%02d".format(durationSeconds / 60, durationSeconds % 60)
+    /**
+     * "0:30" style label for the duration badge. Built once with the list (off
+     * the main thread), not every time a tile scrolls into view.
+     */
+    val durationLabel: String =
+        "${durationSeconds / 60}:${(durationSeconds % 60).toString().padStart(2, '0')}"
 }

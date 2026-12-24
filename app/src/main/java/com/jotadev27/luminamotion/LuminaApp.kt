@@ -17,7 +17,8 @@ import kotlinx.coroutines.Dispatchers
  *
  * - thumbnails come from the system's MediaStore cache (no frame decoding),
  * - thumbnails load one or two at a time, so a fast fling doesn't flood the CPU,
- * - a small memory cache (smaller still on low-RAM devices),
+ * - a memory cache with room for well over a hundred thumbnails, so scrolling
+ *   fast up and down never waits for them (smaller on low-RAM devices),
  * - no disk cache and no cross-fade animations — neither is needed here.
  *
  * Note: this class also runs inside the wallpaper service during direct boot
@@ -42,7 +43,7 @@ class LuminaApp : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(if (lowRam) 0.10 else 0.15)
+                    .maxSizePercent(if (lowRam) 0.10 else 0.20)
                     .build()
             }
             .diskCache(null)

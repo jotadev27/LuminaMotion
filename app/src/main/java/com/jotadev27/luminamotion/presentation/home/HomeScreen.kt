@@ -5,7 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,8 +29,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,9 +42,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -53,12 +53,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jotadev27.luminamotion.core.media.VideoThumbnail
+import com.jotadev27.luminamotion.core.media.preloadThumbnails
 import com.jotadev27.luminamotion.core.theme.Dimens
 import com.jotadev27.luminamotion.core.theme.PaperFaint
 import com.jotadev27.luminamotion.core.ui.rememberAppVersion
 import com.jotadev27.luminamotion.domain.model.DeviceVideo
 import com.jotadev27.luminamotion.presentation.LuminaViewModelFactory
 import com.jotadev27.luminamotion.presentation.home.components.VideoGridItem
+import kotlinx.coroutines.flow.first
 
 /** Permission to read the user's videos (version-dependent). */
 private val VIDEO_PERMISSION =
@@ -114,6 +117,7 @@ fun HomeRoute(
 }
 
 /** Stateless content — driven entirely by [HomeUiState] + permission flag. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
@@ -124,17 +128,27 @@ fun HomeScreen(
 ) {
     val bars = WindowInsets.systemBars.asPaddingValues()
     val version = rememberAppVersion()
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val wide = maxWidth >= Dimens.WideBreakpoint
         val side = if (wide) Dimens.Space8 else Dimens.Space4
         // Phones: 3 columns. Tablets / landscape: as many ~150 dp columns as fit.
         val columns = if (wide) GridCells.Adaptive(150.dp) else GridCells.Fixed(3)
 
-        val gridState = rememberLazyGridState()
+        // Rows about to appear are prepared (thumbnail included) during the
+        // pauses between frames, and those just gone are kept for a while.
+        val gridState = rememberLazyGridState(
+            cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.6f, behindFraction = 0.4f) },
+        )
+        // The rest of the thumbnails are loaded while the user isn't scrolling,
+        // so that a fast fling finds them ready.
+        val context = LocalContext.current
+        LaunchedEffect(uiState.videos) {
+            preloadThumbnails(
+                context = context,
+                thumbnails = uiState.videos.map { VideoThumbnail(it.uri, it.id) },
+                waitUntilIdle = { snapshotFlow { gridState.isScrollInProgress }.first { !it } },
+            )
+        }
         LazyVerticalGrid(
             state = gridState,
             columns = columns,
